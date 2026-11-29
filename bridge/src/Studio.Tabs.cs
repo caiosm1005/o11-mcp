@@ -95,7 +95,8 @@ internal static partial class Studio
             var dialogs = OnUiThread(() => TabDialogs(tab, modal: true).Select(WindowTitle).ToList());
             throw new BridgeException(dialogs.Count > 0
                 ? $"{module}'s tab has a dialog open ({string.Join("; ", dialogs.Select(d => $"\"{d}\""))}), and Service Studio runs nothing else in it "
-                    + "until someone answers it: ask the user to answer it, then call closeModule again."
+                    + "until someone answers it: closeDialog closes a message whose close answer commits nothing, when your own work raised it; otherwise "
+                    + "ask the user to answer it. Then call closeModule again."
                 : $"{module}'s tab is busy with no dialog showing: Service Studio is running something there, or holding a prompt for it until it's in front. "
                     + $"openModule on {module} brings a held tab forward (and closes the missing-dependencies prompt if that's what shows), or ask the user to "
                     + "select the tab; call closeModule again once status no longer lists the tab as busy.");

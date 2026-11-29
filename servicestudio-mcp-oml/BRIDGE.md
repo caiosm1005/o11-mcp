@@ -38,12 +38,12 @@ soon as the official server covers the same thing: see [Rules for agents](#rules
    fixes this file describes may be missing: offer the update
    ([Offering to install](#offering-to-install-agents)) before you go on. If the user declines,
    carry on with what the installed bridge offers, and don't offer again in the same
-   conversation. `status` also gives `Capabilities`: whether `openModule`, `closeModule`, `addDependency`,
+   conversation. `status` also gives `Capabilities`: whether `openModule`, `closeModule`, `closeDialog`, `addDependency`,
    `layoutFlows`, the application tools (`Applications`), `createModule`, `cloneModule`, `moveModule`, `convertModule`,
    `setReferenceTenantIdentifier` (`ReferenceTenantIdentifier`), `getElementConsumers`'
    usage counts and parts (`UsageCount`) and the dialog watch (`DialogWatch`) work with this Service Studio build, which updates itself. When one
    isn't `ok`, don't call it: tell the user, and give the official way (ask them to open or close the
-   module, to add the dependency in Manage Dependencies, to create or convert it in Service
+   module, to answer a dialog, to add the dependency in Manage Dependencies, to create or convert it in Service
    Studio, or to run Find Usages in all Modules there).
 
 ## What the bridge covers
@@ -67,6 +67,7 @@ and user).
 | `getApplicationDependencies` | An application's dependencies on other applications | No application-level view |
 | `openModule` | Opens a module in a new Service Studio tab, as Open from environment does: the published version, or `version` (`latest`, a number); no file is written | Older builds have no `openModule` |
 | `closeModule` | Closes a module's tab in Service Studio, as the tab's Close does; refuses unsaved changes unless told to discard them | Older builds have no `closeModule` |
+| `closeDialog` | Closes a dialog that blocks a module's tab, as its close button does: only Service Studio messages whose close answer commits nothing | Nothing answers a dialog: every call is "busy" until the user does |
 | `addDependency` | Adds a dependency on another module's public element to a module open in Service Studio, unsaved | `AddDependency` fails inside `applyModelApiCode` (upstream issue #10) |
 | `layoutFlows` | Lays out a module's logic flows on Service Studio's grid and wraps and places their notes, as one unsaved, undoable step | Layout is the agent's to do by hand, flow by flow (SKILL.md § 3.1) |
 | `uploadModules` | Uploads open modules to the environment as new versions, without publishing them, as Service Studio's Upload command does; one at a time, each with its result | Only `omlPublish`, which also compiles and deploys |
@@ -98,6 +99,7 @@ Requests that need the bridge, because Service Studio's own server can't answer 
 - "Open module X": `openModule`; "…on its latest (unpublished) version": `openModule` with
   `version: "latest"`.
 - "Close module X", "close the tabs you opened": `closeModule`.
+- "Close that error", a tab busy with a message your call raised: `closeDialog`.
 - "Add a dependency on X", or any change that uses another module's element ("create a wrapper
   for action X in module M"): `addDependency`.
 - "Lay out the flows", "tidy up this action": `layoutFlows`.
@@ -117,7 +119,7 @@ Requests that need the bridge, because Service Studio's own server can't answer 
 How the bridge fits with SKILL.md:
 
 - **Naming an open module.** Where a bridge tool acts on a module open in Service Studio
-  (`closeModule`, `addDependency`, `layoutFlows`, `uploadModules`, `cloneModule`'s source, `moveModule`,
+  (`closeModule`, `closeDialog`, `addDependency`, `layoutFlows`, `uploadModules`, `cloneModule`'s source, `moveModule`,
   `convertModule`, `setReferenceTenantIdentifier`), `module` takes what Service Studio's own tools take as
   `eSpaceName`: the `tabId` from `listOpenModules`, the module's `key` (with or without dashes) or
   its name. So pass the same value to both servers. A tabId or key names that tab exactly, and it
@@ -177,11 +179,24 @@ How the bridge fits with SKILL.md:
   listed for it. A tab busy with no dialog listed is one Service Studio is holding a prompt for
   until it's in front: `openModule` on that module brings its tab forward and closes the
   missing-dependencies prompt if that's what shows (its result says so); then call `status` again.
-  Anything else that shows is the user's to answer.
+  A dialog listed is closed with `closeDialog` when your own work raised it (below); anything
+  else is the user's to answer.
+- **Closing a dialog.** An error your call raised, such as "Connection time out" during
+  `omlRefreshReferences`, blocks the module's tab, and every call to it, until someone closes it.
+  `closeDialog` closes it as its close button does: name the module whose tab has it, its title
+  as `status` lists it, or both. Closing a Service Studio message gives the message's own Cancel
+  answer, so the bridge reads that answer from Service Studio's catalogue first and closes only a
+  message where it commits nothing: information (an error, warning or notice with OK or Close
+  only), or a question whose Cancel answer is Cancel or Close. It leaves, saying why, a question
+  whose close answer is Yes, No or another choice, a progress window (an operation running: wait
+  for it), a window that isn't a message (Manage Dependencies, for one), and a message no catalogue
+  has. Ask the user about those, and about any dialog the user's own action raised: they may be
+  answering it. `status` lists each one closed under `AnsweredPrompts`. Another message can follow
+  it, so call `status` again before retrying what it stopped.
 - **A dialog open in Service Studio** stops the module's queue, where `addDependency` and
   `layoutFlows` wait. They fail within seconds, naming the dialog ("Service Studio has a dialog
-  open (…)"): ask the user to answer it, then try again. The bridge answers no dialog but the
-  reference check's, above. Bridges older than 0.5.1 waited two minutes, past the MCP client's own timeout, so
+  open (…)"): close it with `closeDialog` when your own work raised it, or ask the user to answer
+  it, then try again. Unasked, the bridge answers no dialog but the reference check's, above. Bridges older than 0.5.1 waited two minutes, past the MCP client's own timeout, so
   the caller saw only "The operation timed out."
 - **A change needs another module's element?** Add the dependency first, then
   `startOmlEditSession`: the session's snapshot is the module as open in Service Studio, unsaved
@@ -364,7 +379,7 @@ The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startu
 inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
 isn't scripted yet) and the .NET 10 SDK.
 
-**Current version: 0.15.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.16.0.** An installed bridge reports its version in `status` (`Bridge`) and
 in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
 is older than 0.2.0.
 

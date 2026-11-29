@@ -158,7 +158,8 @@ This fork adds a second MCP server, the **Service Studio MCP Bridge**
 environment Service Studio is signed in to, so it also reaches modules that aren't open:
 `listApplications`, `listModules`, `getModuleVersions`, `downloadModule` (any version's OML
 file), `getConsumers`, `getElementConsumers`, `searchPublicElements`, `listReferenceable` and
-`getApplicationDependencies`. It also opens and closes modules (`openModule`, `closeModule`), adds dependencies to an open
+`getApplicationDependencies`. It also opens and closes modules (`openModule`, `closeModule`), closes a message that blocks a
+module's tab (`closeDialog`), adds dependencies to an open
 module (`addDependency`), lays out a module's flows (`layoutFlows`), creates, clones, moves or converts
 modules (`createModule`, `cloneModule`, `moveModule`, `convertModule`), and sets Show Tenant Identifier on a reference
 (`setReferenceTenantIdentifier`), without saving or publishing; it uploads

@@ -24,8 +24,8 @@ internal static class Tools
     [
         new("status",
             "The bridge and Service Studio versions, each Service Studio window (its module, the environment it's signed in to, host and name, and the user), " +
-            "Capabilities: whether openModule, closeModule, addDependency, layoutFlows, the application and module tools, setReferenceTenantIdentifier and the dialog watch work with this Service Studio build, " +
-            "AnsweredPrompts: the reference checks the bridge cancelled and the check's messages it closed after openModule, each with what it said, " +
+            "Capabilities: whether openModule, closeModule, closeDialog, addDependency, layoutFlows, the application and module tools, setReferenceTenantIdentifier and the dialog watch work with this Service Studio build, " +
+            "AnsweredPrompts: the reference checks the bridge cancelled and the check's messages it closed after openModule, and the dialogs closeDialog closed, each with what it said, " +
             "Tabs: each module tab, whether it's busy (its queue doesn't run anything within a second, which is what Service Studio's own server means by " +
             "\"Service Studio is busy\") and the dialogs listed for it; busy with none listed means Service Studio is holding a prompt for the tab until it's in front, " +
             "and Windows: Service Studio's open windows (title, kind, whether the bridge counts it as a dialog, the module whose tab it belongs to, a message's id and type). " +
@@ -121,6 +121,19 @@ internal static class Tools
                 new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
                 new("discardChanges", "boolean", "Close even with unsaved changes, which are lost (a module never published is lost whole). Only when the user says to drop them.")],
             a => Studio.CloseModule(Text(a, "host"), Required(a, "module"), Flag(a, "discardChanges")),
+            ReadOnly: false),
+        new("closeDialog",
+            "Closes a dialog that blocks a module's tab (Service Studio's own server answers \"busy\" while one is open), as its close button does: the " +
+            "dialogs of module's tab, or the dialogs titled title, as status lists them (Tabs, Windows). It closes only Service Studio messages whose close " +
+            "answer commits nothing, read from Service Studio's catalogue: information (an error, warning or notice with OK or Close only), or a question " +
+            "whose close answer is its Cancel or Close. It leaves, saying why, a question whose close answer is Yes, No or another choice, a progress window " +
+            "(an operation running), and any window that isn't a message (Manage Dependencies, for one): ask the user about those. Close only a dialog that " +
+            "stops your own work, such as an error your call raised; one the user is answering is theirs. Each one closed goes under status's AnsweredPrompts; " +
+            "another message can follow it.",
+            [Host,
+                new("module", "string", "The module whose tab has the dialog: " + OpenModuleForms + " Name it, the title, or both."),
+                new("title", "string", "The dialog's title, as status lists it under Tabs or Windows: only dialogs with this title close.")],
+            a => Studio.CloseDialog(Text(a, "host"), Text(a, "module"), Text(a, "title")),
             ReadOnly: false),
         new("addDependency",
             "Adds a dependency on another module's public element (an action, entity, structure, block…) to a module open in Service Studio, " +
