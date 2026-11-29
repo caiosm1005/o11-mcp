@@ -274,6 +274,21 @@ namespace ServiceStudioBridge.Layout
                 }
                 return new[] { xs[xs.Length - 1], 0, 2 };
             }
+            // The first free top-left corner from (x, y) one way along a row (dx = 1 right,
+            // -1 left) or a column (dy = 1 down, -1 up), or null when there is none.
+            int[] Slide(int x, int y, int dx, int dy, int[][] blocked) {
+                var spans = (dx != 0 ? blocked.Where(b => b[2] < y && y < b[3]).Select(b => new[] { b[0], b[1] }) : blocked.Where(b => b[0] < x && x < b[1]).Select(b => new[] { b[2], b[3] })).OrderBy(r => r[0]).ThenBy(r => r[1]);
+                var merged = new int[0][].ToList();
+                foreach (var r in spans) {
+                    if (merged.Count > 0 && r[0] < merged[merged.Count - 1][1]) { if (r[1] > merged[merged.Count - 1][1]) merged[merged.Count - 1][1] = r[1]; }
+                    else merged.Add(new[] { r[0], r[1] });
+                }
+                var v = dx != 0 ? x : y;
+                var around = merged.FirstOrDefault(r => r[0] < v && v < r[1]);
+                if (around != null) v = dx + dy > 0 ? around[1] : around[0];
+                if (v < 0) return null;
+                return dx != 0 ? new[] { v, y } : new[] { x, v };
+            }
             // Top-left corners at which a w by h note would come within gap of another note at (x, y, w, h).
             int[] NoteBlock(int w, int h, int[] other, int gap) {
                 return new[] { other[0] - w - gap, other[0] + other[2] + gap, other[1] - h - gap, other[1] + other[3] + gap };
@@ -337,6 +352,7 @@ namespace ServiceStudioBridge.Layout
                 var col = new int[N]; var row = new int[N]; var placed = new bool[N];
                 var ringed = new bool[N];                            // placed as part of a For Each loop's block
                 var half = new bool[N];                              // a branch of a split If (3b): drawn half a column left of its column
+                var early = new bool[N];                             // a Raise Exception placed aside before every node leading to it (3b)
                 var free = new int[(N + 2) * (ROOT_GAP + 2)];        // per column, the first free half row: a row below its lowest node
                 var top = -ROOT_GAP;                                 // rightmost column used so far
                 var reach = 0;                                       // rightmost column used by the branch being placed
@@ -684,7 +700,8 @@ namespace ServiceStudioBridge.Layout
                     // block, every connector into it comes straight down its column, and
                     // nothing is below it in its column.
                     bool Movable(int p) { return !isLoop[p] && !ringed[p] && !half[p] && outs[p].Count == 1 && preds[p].Count > 0 && preds[p].All(q => col[q] == col[p] && row[q] < row[p]) && free[col[p]] == row[p] + 2; }
-                    if (preds[u].Count > 1) {
+                    var join = preds[u].Count > 1 && !early[u];
+                    if (join) {
                         var jl = preds[u].Min(p => col[p]); var jh = preds[u].Max(p => col[p]);
                         int JoinRow(int k) { var q = preds[u].Max(p => Abs(col[p] - k) == 1 ? row[p] : row[p] + 2); return q + (q & 1); }
                         c = outs[u].Count == 0 && jh - jl == 2 && free[jl + 1] <= JoinRow(jl + 1) && preds[u].All(p => col[p] != jl + 1 || free[jl + 1] == row[p] + 2)
@@ -702,6 +719,35 @@ namespace ServiceStudioBridge.Layout
                     // Targets this node can place now, and targets still waiting for another branch.
                     var ready = outs[u].Where(v => !placed[v] && !inBlock[v] && !back.Contains(u * N + v) && preds[v].All(p => p == u || placed[p] || inBlock[p])).ToList();
                     var waiting = outs[u].Where(v => !placed[v] && !inBlock[v] && !back.Contains(u * N + v) && !ready.Contains(v)).ToList();
+                    // A check that raises an exception later checks also raise: an If
+                    // whose branches are a Raise Exception still waiting for other nodes
+                    // and one node that leads straight down to all of them (each node on
+                    // the way has nothing else leading into it, isn't part of a loop, and
+                    // leads on to one node besides the exception), when the flow goes on
+                    // past them (to another end). The exception is placed now, as a side
+                    // branch, so the checks go on down this column, the exception beside
+                    // the first, and the later checks' connectors run back up to it,
+                    // rather than the flow stepping right around it at every check.
+                    bool Straight(int v, int w) {
+                        var need = preds[w].Where(p => p != u).ToList();
+                        for (int x = v, steps = 0; steps < N; steps++) {
+                            if (placed[x] || inBlock[x] || isLoop[x] || preds[x].Count != 1 || outs[x].Any(y => back.Contains(x * N + y)) || order.Any(s => back.Contains(s * N + x))) return false;
+                            need.Remove(x);
+                            if (need.Count == 0) return true;
+                            var next = outs[x].Where(y => y != w).ToList();
+                            if (next.Count != 1) return false;
+                            x = next[0];
+                        }
+                        return false;
+                    }
+                    if (!isSwitch[u] && !isLoop[u] && block.Length == 0 && outs[u].Count == 2 && ready.Count == 1 && waiting.Count == 1) {
+                        var w = waiting[0];
+                        var reached = new bool[N]; Collect(ready[0], reached);
+                        if (isRaise[w] && outs[w].Count == 0 && Straight(ready[0], w) && order.Any(e => reached[e] && e != w && outs[e].Count == 0)) {
+                            early[w] = true; waiting.Clear();
+                            ready = outs[u].Where(v => !placed[v] && !back.Contains(u * N + v)).ToList();
+                        }
+                    }
                     // A branch is a detour when it rejoins a target still waiting for
                     // another branch and that join will stay in this column. A join that a
                     // node already placed further left also leads to goes in that column
@@ -784,7 +830,7 @@ namespace ServiceStudioBridge.Layout
                     // the join: when nothing placed leads on from it, it isn't part of a
                     // loop's block, its new cell is free and clear of drawn connectors,
                     // and the connectors into it stay clear of nodes.
-                    if (preds[u].Count > 1)
+                    if (join)
                         for (var shifts = 0; shifts < OWN_PUSH; shifts++) {
                             var jr = r;
                             var w = order.Where(p => placed[p] && preds[u].Contains(p) && col[p] != c && !isLoop[p] && !ringed[p] && !half[p]
@@ -811,14 +857,17 @@ namespace ServiceStudioBridge.Layout
                     // connectors push a node at most OWN_PUSH rows, and never when they
                     // run straight along its column: moving down can't clear those. A
                     // branch of a Switch's fan, like a join, is pushed only by an exact hit:
-                    // the fan's connectors pass close to each other's nodes by design.
+                    // the fan's connectors pass close to each other's nodes by design. So is
+                    // a node whose connector runs back up to a Raise Exception placed
+                    // early: moving down only brings that connector closer to the nodes
+                    // above.
                     var ends = order.Where(w => placed[w] && col[w] != c && (outs[w].Contains(u) || outs[u].Contains(w))).ToList();
                     int Descend(int from) {
                         var at = from;
                         for (var tries = 0; tries < 4 * N + 4; tries++) {
                             if ((at >= High() || Lean(at)) && block.All(b => at + b[2] >= 0 && at + b[2] >= free[c + b[1]])
                                 && !drawn.Any(s => (level ? Through(s[0], s[1], s[2], s[3], c, at) : Near(s[0], s[1], s[2], s[3], c, at)) || block.Any(b => Near(s[0], s[1], s[2], s[3], c + b[1], at + b[2])))
-                                && (tries >= OWN_PUSH || !ends.Any(w => order.Any(o => placed[o] && o != w && (preds[u].Count > 1 || level ? Through(col[w], row[w], c, at, col[o], row[o]) : tries < 3 ? Near(col[w], row[w], c, at, col[o], row[o]) : Through(col[w], row[w], c, at, col[o], row[o])))))
+                                && (tries >= OWN_PUSH || !ends.Any(w => order.Any(o => placed[o] && o != w && (join || level || early[w] ? Through(col[w], row[w], c, at, col[o], row[o]) : tries < 3 ? Near(col[w], row[w], c, at, col[o], row[o]) : Through(col[w], row[w], c, at, col[o], row[o])))))
                                 && !links.Any(e => order.Any(o => placed[o] && Through(c + dxOf[e[0]], at + dyOf[e[0]], c + dxOf[e[1]], at + dyOf[e[1]], col[o], row[o])))) break;
                             at += 2;
                         }
@@ -843,7 +892,7 @@ namespace ServiceStudioBridge.Layout
                     // join, above it, moves down level with it, so its connector to the
                     // end runs straight along the row: when it is Movable (above) and its
                     // new cell and its longer connectors are clear of the drawn ones.
-                    if (preds[u].Count > 1 && outs[u].Count == 0) foreach (var bp in preds[u].OrderBy(p => col[p]).ThenBy(p => row[p])) {
+                    if (join && outs[u].Count == 0) foreach (var bp in preds[u].OrderBy(p => col[p]).ThenBy(p => row[p])) {
                         var pc = col[bp]; var pr = row[bp];
                         if (Abs(pc - c) != 1 || pr >= r || !Movable(bp)) continue;
                         var kept = drawn.Where(z => z[0] == pc && z[1] == pr || z[2] == pc && z[3] == pr).ToList();
@@ -1004,15 +1053,37 @@ namespace ServiceStudioBridge.Layout
 
                 // 4b. Notes linked to no node (to nothing, or only to other notes) stay
                 //     where they are, unless a node is within their margin: then they move
-                //     the shortest way out. They don't move again after that.
+                //     the shortest way out. A note that lies on, or closer than half the
+                //     space between notes to, a label or a note settled before it slides
+                //     away from the one it overlaps most, along the axis it is further off
+                //     that one by, for its size: right when it is mostly right of it, down
+                //     when mostly below it, and down when exactly on it. It stops at the
+                //     first place outside every node's margin and NOTE_SPACE clear of those
+                //     notes; with none that way, it moves the shortest way out. Notes are
+                //     taken top to bottom, then left to right, then by their text, so of
+                //     notes stacked on one spot the first stays and the others go below
+                //     it, one under the other. They don't move again after that.
                 var settled = labelInfo.Select(q => new[] { noteX[q.j], noteY[q.j], noteW[q.j], noteH[q.j] }).ToList();
-                foreach (var j in notes.Select((m, j) => j).Where(j => !noteIsLabel[j] && noteLinks[j].Length == 0).OrderBy(j => noteY0[j]).ThenBy(j => noteX0[j]).ThenBy(j => notes[j].Text ?? "").ThenBy(j => j)) {
-                    var blocked = NodeBlocks(noteW[j], noteH[j]);
-                    if (!Free(noteX[j], noteY[j], blocked)) {
-                        var spot = Settle(noteW[j], noteH[j], new[] { 2 * noteX[j] + noteW[j] }, new[] { 2 * noteY[j] + noteH[j] }, 0, blocked, new long[0][], new long[0][][], new long[0][]);
-                        noteX[j] = spot[0]; noteY[j] = spot[1];
+                foreach (var j in notes.Select((m, j) => j).Where(j => !noteIsLabel[j] && noteLinks[j].Length == 0).OrderBy(j => noteY0[j]).ThenBy(j => noteX0[j]).ThenBy(j => notes[j].Text ?? "", StringComparer.Ordinal).ThenBy(j => j)) {
+                    int x = noteX[j], y = noteY[j], w = noteW[j], h = noteH[j];
+                    var nodeBlocks = NodeBlocks(w, h);
+                    var near = settled.Where(o => { var b = NoteBlock(w, h, o, NOTE_SPACE / 2); return b[0] < x && x < b[1] && b[2] < y && y < b[3]; }).ToList();
+                    var clear = Free(x, y, nodeBlocks);
+                    if (clear && near.Count == 0) { settled.Add(new[] { x, y, w, h }); continue; }
+                    var blocked = nodeBlocks.Concat(settled.Select(o => NoteBlock(w, h, o, NOTE_SPACE))).ToArray();
+                    int[] spot = null;
+                    if (clear) {
+                        var o = near.OrderByDescending(p => (long)(Min(x + w, p[0] + p[2]) - Max(x, p[0])) * (Min(y + h, p[1] + p[3]) - Max(y, p[1]))).First();
+                        // How far off it the note is along each axis, as a share of the move that would clear it that way.
+                        long offX = x - o[0], offY = y - o[1];
+                        long spanX = (offX >= 0 ? o[2] : w) + NOTE_SPACE, spanY = (offY >= 0 ? o[3] : h) + NOTE_SPACE;
+                        var across = (offX < 0 ? -offX : offX) * spanY > (offY < 0 ? -offY : offY) * spanX;
+                        spot = Slide(x, y, across ? (offX >= 0 ? 1 : -1) : 0, across ? 0 : (offY >= 0 ? 1 : -1), blocked);
                     }
-                    settled.Add(new[] { noteX[j], noteY[j], noteW[j], noteH[j] });
+                    // Pulled from half a unit below and right of its centre, so a tie goes down, then right.
+                    if (spot == null) spot = Settle(w, h, new[] { 2 * x + w + 1 }, new[] { 2 * y + h + 1 }, 0, blocked, new long[0][], new long[0][][], new long[0][]);
+                    noteX[j] = spot[0]; noteY[j] = spot[1];
+                    settled.Add(new[] { noteX[j], noteY[j], w, h });
                 }
 
                 // 4c. Linked notes, top to bottom (by their nodes, then by their text, which

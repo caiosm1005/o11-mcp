@@ -89,6 +89,22 @@ So that a result can be explained, not reproduced by hand:
   is a For Each, and the last is an `End` or `Raise Exception` — and the
   cells to the right are free: `If → Assign → End` reads left to right.
   A branch with an If, a join or a loop in it goes down as before.
+- **Checks that raise one exception.** When several Ifs in a row lead to
+  the same `Raise Exception`, it goes **beside the first** of them, to the
+  right on its row, and the checks go on **straight down** the column;
+  the later checks' connectors run back up to it. So
+  `If A → (True: Aggregate → If B → (True: End; False: Raise); False: Raise)`
+  is one column, `Start` to `End`, with the `Raise Exception` right of `If A`
+  and a diagonal up to it from `If B`. Without this, the `Raise Exception`
+  is a join that `If A`'s other branch is a detour to, so that branch
+  steps one column right at every check. It holds when the first If's
+  other branch leads **straight down to every later check**: each node on
+  the way has nothing else leading into it, isn't part of a loop, and
+  leads on to one node besides the exception. And the flow must go on
+  past them, to another end. An If whose two branches both end at the
+  exception, one through an Assign, keeps the exception below as a join.
+  A check several rows below the first draws a steep connector that runs
+  close beside the nodes above it, never through one.
 - **Switches.** A Switch **fans its branches out side by side** on the row
   below it, one column each from the Switch's own column rightwards. A
   branch that takes more than one column (an If with a side branch, a
@@ -336,9 +352,17 @@ So that a result can be explained, not reproduced by hand:
     nothing. Notes linked to the same node end up one above the other.
   - **Notes linked to no node** — to nothing, or only to other notes —
     have nothing pulling them: one stays where it is, unless a node is
-    inside its margin, and then it moves the shortest way out. Other notes
-    don't move it. They settle before the linked notes, which keep clear of
-    them.
+    inside its margin, and then it moves the shortest way out. They don't
+    overlap: taken top to bottom, then left to right, then by their text,
+    a note that lies on, or within 125 of, a label or a note before it
+    **slides away** from the one it overlaps most, along the axis it is
+    further off that one by for its size: right when it is mostly right
+    of it, down when mostly below it, and down when exactly on it. It
+    stops at the first place outside every node's margin and 250 clear of
+    those notes; with none that way, it moves the shortest way out. So
+    notes a review left stacked on one spot end up one under the other,
+    250 apart, in the order of their text. They settle before the linked
+    notes, which keep clear of them.
 
   The positions depend only on the flow's nodes, the notes' links and
   their text (and, for a note linked to no node, where it already is), so
@@ -465,7 +489,19 @@ So that a result can be explained, not reproduced by hand:
   changed a thousand flows and added crossings to 644; of the
   arrangements within a row's worth of the taller one, all but one (it
   added a crossing) looked as good or better. Not dry-run against a live
-  module.
+  module. Unlinked notes kept apart and checks that raise one exception
+  (2026-11-29): against the mock, of 1,800 random flows with notes, 63
+  changed, every overlap between notes gone (71 pairs), one more link
+  across a node, second runs moving nothing; three notes stacked on one
+  spot come out one under the other in the same order whatever order the
+  model lists them in. No random or hand-drawn flow shares a
+  `Raise Exception` between checks, so all of those came out unchanged;
+  on 8,332 random flows with each flow's `Raise Exception` nodes merged
+  into one, 419 changed, connectors through a node 20 fewer, crossings 7
+  more, and taller by the row the shape adds. Without the straight-down
+  condition, a `Raise Exception` fed from several columns drew
+  connectors straight up through the nodes below it: 8,457 more through
+  a node. Not dry-run against a live module.
 - **Long connectors can still pass through nodes.** A connector running
   straight down a column to a join below other nodes of that column (an
   early exit from high up), or a long diagonal into a join with many
