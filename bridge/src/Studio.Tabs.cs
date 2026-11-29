@@ -53,6 +53,46 @@ internal static partial class Studio
     }
 
     /// <summary>
+    /// The tab gate for closing module's tab, once no other tab is being opened (OpensInProgress):
+    /// it waits for opens without the gate, takes it, and looks again. It refuses at deadline.
+    /// </summary>
+    private static TabChangeLease WhenNoOpens(string module, DateTime deadline)
+    {
+        while (true)
+        {
+            for (var opening = OpensInProgress(); opening.Count > 0; opening = OpensInProgress())
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new BridgeException($"Service Studio is still opening {string.Join(", ", opening)}, and the bridge closes no tab while another is "
+                        + "being opened: the two would swap the windows' views at once, which has crashed Service Studio. Call closeModule on "
+                        + $"{module} again once it has opened (Service Studio's listOpenModules lists it, and status shows its tab not busy).");
+                }
+
+                Thread.Sleep(500);
+            }
+
+            var remaining = deadline - DateTime.UtcNow;
+            var lease = TabChange($"Closing {module}", remaining > TabGateWait ? TabGateWait : remaining > TimeSpan.Zero ? remaining : TimeSpan.FromSeconds(1));
+            lease.Changed = false;
+            try
+            {
+                if (OpensInProgress().Count == 0)
+                {
+                    return lease;
+                }
+            }
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
+
+            lease.Dispose();
+        }
+    }
+
+    /// <summary>
     /// Closes the tab of a module open in Service Studio. It refuses, asking nobody, when Service
     /// Studio's own server has an edit session or unmerged changes on the module, when the tab is busy
     /// (a dialog, or a prompt held until the tab is in front), when a server operation such as a
@@ -102,6 +142,11 @@ internal static partial class Studio
                     + "select the tab; call closeModule again once status no longer lists the tab as busy.");
         }
 
+        // One tab change at a time, and none while another tab is still being opened: the two swap the
+        // windows' views at once, which has crashed Service Studio.
+        // It waits for opens without the gate, so the dialog watch can still bring a held tab forward.
+        using var lease = WhenNoOpens(module, DateTime.UtcNow + TimeSpan.FromSeconds(30));
+
         string? refusal = null;
         var discarded = false;
         var neverPublished = false;
@@ -137,6 +182,7 @@ internal static partial class Studio
             }
 
             discarded = modified.Count > 0;
+            lease.Changed = true;
             if (discarded)
             {
                 api.ForceClose.Invoke(tab, null);
@@ -145,11 +191,13 @@ internal static partial class Studio
             {
                 closeAnswered = api.Close.Invoke(tab, null) is true;
             }
-        }, wait: true);
+        }, wait: true, timeoutSeconds: 20);
         if (refusal != null)
         {
             throw new BridgeException(refusal);
         }
+
+        Log.Info($"closeModule closed {module}'s tab ({tabId}){(discarded ? ", discarding its unsaved changes" : string.Empty)}");
 
         if (!closeAnswered || api.IsClosed.GetValue(tab) is not true)
         {

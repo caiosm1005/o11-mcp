@@ -113,6 +113,9 @@ internal static partial class Studio
             throw new BridgeException("This environment's license doesn't allow creating Phone modules freely: Service Studio asks about it first. Create it in Service Studio.");
         }
 
+        // One tab change at a time (see TabChange): the page's views and the new tab's.
+        using var lease = TabChange($"Creating the module {name}");
+
         // The page has to show the application: the commands read it from the page's details.
         InContext(serverPage, $"Showing the application {appName}", () => Reflect.Call(serverPage, "ShowApplication", key, appName), wait: true);
         var detailsType = api.DetailsInfo.DeclaringType!;
@@ -156,6 +159,7 @@ internal static partial class Studio
                 api.NewModuleName.SetValue(serverPage, previousName);
             }
         }, wait: true);
+        lease.Dispose();
         if (refused != null)
         {
             throw new BridgeException(refused);
@@ -454,6 +458,7 @@ internal static partial class Studio
         var runtime = Reflect.Static(api.Runtime, "Instance") ?? throw new BridgeException("Service Studio hasn't finished starting.");
         object? clone = null;
         var unanswered = false;
+        using var lease = TabChange($"Cloning {module}");
         try
         {
             InContext(runner, $"Cloning {module}", () =>
@@ -474,6 +479,7 @@ internal static partial class Studio
         finally
         {
             (loaded as IDisposable)?.Dispose();
+            lease.Dispose();
         }
 
         if (clone == null)
@@ -892,6 +898,7 @@ internal static partial class Studio
         // again: handle that as after openModule (cancel it, close its messages).
         WatchForMissingDependencies(module, connection.Host, Reflect.TryGet(eSpace, "Key")?.ToString());
         var unanswered = false;
+        using var lease = TabChange($"Converting {module}");
         InContext(tab, $"Converting {module} to {target}", () =>
         {
             api.AutoClose.SetValue(runtime, true);
@@ -905,6 +912,7 @@ internal static partial class Studio
                 unanswered = api.AutoClose.GetValue(runtime) is true;
             }
         }, wait: true);
+        lease.Dispose();
         if (unanswered)
         {
             throw new BridgeException($"Service Studio didn't ask to confirm converting {module}, so it didn't convert it: look in Service Studio for a message.");

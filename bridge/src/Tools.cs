@@ -116,7 +116,9 @@ internal static class Tools
             "it refuses instead, saying why: an edit session or unmerged changes of Service Studio's own server on the module, a dialog or held prompt in its " +
             "tab, a server operation (a publish) running on it, or unsaved changes (merged ones included; a module never published is all unsaved). " +
             "discardChanges closes it anyway and drops those changes for good: pass it only when the user says to. A window's last module tab closes " +
-            "like any other; the window stays, on its start page. Returns the tab closed and whether changes were discarded.",
+            "like any other; the window stays, on its start page. It waits while another tab is being opened and changes one tab at a time, " +
+            "since a close and an open at once have crashed Service Studio; after about 30 s it refuses: call it again later. " +
+            "Returns the tab closed and whether changes were discarded.",
             [Host,
                 new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
                 new("discardChanges", "boolean", "Close even with unsaved changes, which are lost (a module never published is lost whole). Only when the user says to drop them.")],

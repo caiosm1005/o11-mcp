@@ -571,6 +571,13 @@ internal static partial class Studio
     /// </summary>
     private static void BringLoadedTabsForward()
     {
+        // Not while the bridge opens or closes another tab, nor before the windows have settled from it.
+        using var lease = TryTabChange();
+        if (lease == null)
+        {
+            return;
+        }
+
         var activated = OnUiThread(() =>
         {
             var now = DateTime.UtcNow;
@@ -598,6 +605,7 @@ internal static partial class Studio
 
             return done;
         });
+        lease.Changed = activated.Count > 0;
         foreach (var (module, times) in activated)
         {
             Log.Info(times == 1

@@ -176,7 +176,11 @@ internal static partial class Studio
                 return Scoped(connection, new { Module = name, Status = "alreadyOpen", Version = openVersion });
             }
 
-            OnUiThread(() => Reflect.Call(tab, "Activate"));
+            using (TabChange($"Bringing {name}'s tab forward"))
+            {
+                OnUiThread(() => Reflect.Call(tab, "Activate"));
+            }
+
             WatchForMissingDependencies(name, connection.Host, Reflect.TryGet(found, "Key")?.ToString(), promptOnly: true);
             return Scoped(connection, new
             {
@@ -209,8 +213,12 @@ internal static partial class Studio
         var window = Reflect.TryGet(connection.Presenter, "TopLevelPresenter") ?? connection.Presenter;
 
         // forceAggregator: a tab of its own, opened in the background, like the File menu's command.
-        InContext(window, $"Opening {name}", () => open.Invoke(null, [window, info, true, source, null]), wait: false);
-        WatchForMissingDependencies(name, connection.Host, Reflect.TryGet(found, "Key")?.ToString());
+        // Recorded as being opened before the gate opens again, so a closeModule waits for it.
+        using (TabChange($"Opening {name}"))
+        {
+            InContext(window, $"Opening {name}", () => open.Invoke(null, [window, info, true, source, null]), wait: false);
+            WatchForMissingDependencies(name, connection.Host, Reflect.TryGet(found, "Key")?.ToString());
+        }
         return Scoped(connection, new
         {
             Module = name,

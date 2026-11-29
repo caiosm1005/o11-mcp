@@ -159,6 +159,14 @@ How the bridge fits with SKILL.md:
   when they say to drop those changes: they're gone for good, and a module never published
   (`createModule`, `cloneModule`) goes with them. A window's last module tab closes like any other:
   the window stays, on its start page.
+- **One tab change at a time.** Opening, closing or bringing forward a tab makes Service Studio
+  swap its windows' views, and a close while another tab was being opened has crashed it. So
+  the bridge makes its own tab changes (`openModule`, `closeModule`, `createModule`,
+  `cloneModule`, `convertModule`, and the dialog watch bringing a tab forward) one at a time,
+  each a couple of seconds after the last, and `closeModule` waits while any tab is still being
+  opened. A call that can't get its turn within about 30 s refuses, saying so: call it again a
+  little later rather than in a tight loop, and keep tab changes in one worker rather than
+  several.
 - **The reference check's other messages.** The check behind that prompt
   (`CheckForIncompatibleOrMissingReferences`) can show two more: the server error its server call
   failed with ("Communication error: There was an error connecting to <host>" has shown up the
@@ -379,7 +387,7 @@ The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startu
 inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
 isn't scripted yet) and the .NET 10 SDK.
 
-**Current version: 0.16.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.17.0.** An installed bridge reports its version in `status` (`Bridge`) and
 in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
 is older than 0.2.0.
 
