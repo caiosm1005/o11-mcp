@@ -145,7 +145,15 @@ So that a result can be explained, not reproduced by hand:
     along the row — when it leads only to the end, isn't part of a loop's
     block, every connector into it comes straight down its column and
     nothing is below it there, and its new cell and longer connectors
-    stay clear of the connectors drawn already;
+    stay clear of the connectors drawn already. A branch **further right**
+    turns onto the end's row the same way when its last nodes fill the
+    row up to the end: one per column, the last beside the end, the first
+    of them in the branch's own column below the rest of the branch. Each
+    node moved off that column must have nothing else leading into it,
+    and the row's cells must be free. So a branch of `Assign → Log` two
+    columns right of `End` ends with the Log beside `End` and the Assign
+    beside the Log, its connector coming straight down the far column,
+    rather than a diagonal across the column between;
   - an end whose branches come from **three columns** goes in the
     **middle one**, under the middle branch, with the other two level
     with it on either side — when that column is free down to there, a
@@ -196,19 +204,51 @@ So that a result can be explained, not reproduced by hand:
     left, along the bottom one, rather than Assign B on the For Each's
     row and the List Append a row below it. Only for a For Each with no
     loop inside its ring;
-  - a ring is **centred on its For Each** when the For Each's own
-    connectors in it — its `Cycle` and the ones back to it — reach a row
-    further below the For Each's row than above it: the ring moves half a
-    row up so the two mirror each other. So a For Each with two nodes in
-    its body is a flat triangle, the first half a row above the For
-    Each's row and the second half a row below, and one with six is a flat
-    rectangle. Not when that turns a straight connector of an If or Switch
-    diagonal, brings a connector within half a cell of a node, would put
+  - the For Each is **centred on its loop**: level with the middle of
+    the loop's rows. When the loop's nodes reach further below the For
+    Each's row than above it, the block moves up, by half rows, until they
+    reach as far either way, the For Each's connectors fanning out from
+    it — or as far towards that as it can without bringing one of them
+    within half a cell of a node it wasn't that close to before. So a For
+    Each with two nodes in its body is a flat triangle, the first half a
+    row above the For Each's row and the second half a row below; one with
+    six is a flat rectangle; and a loop that flows down four rows beside
+    the For Each — an If whose `False` goes back, then a chain of checks
+    each logging and going back — has the For Each level with the middle
+    of them, its `Cycle` rising to the first If. Not when that would put
     the For Each on another row than uncentred (lower costs a row; higher
     can tuck the ring in across a connector), or while a node placed to
     the right still leads to a node not placed yet (its connector, drawn
     later, could run through a node moved half a row). Never down: half a
-    row lower at the bottom would push the node below down a whole row;
+    row lower at the bottom would push the node below down a whole row. A
+    loop whose own nodes lead out of it (to a `Raise Exception` or an
+    `End` outside, not placed yet) is centred only as before: half a row
+    up, when the For Each's own connectors reach a row further below its
+    row than above it and that turns no straight connector of an If
+    diagonal — moved further, that connector, drawn later, runs close past
+    the node below the For Each and pushes it down a row. When the
+    cheapest arrangement can't be centred all the way, the For Each takes,
+    of the arrangements the search ends with, the one that can and costs
+    least once centred, no taller than the cheapest (on a tie, the one
+    keeping most pairs of nodes in the cheapest one's order top to
+    bottom). It goes back to the cheapest when that one puts the For Each
+    on a higher row, or when the other isn't centred all the way after
+    all;
+  - a ring that **closes at an If** — For Each → a chain of nodes → an If
+    whose two branches both go back to the For Each, one through as many
+    nodes as the chain has and the other through at most that many, and
+    nothing else in the loop — goes out along the top and back along the
+    bottom, whatever the search finds cheapest: the chain along the row
+    above the For Each's, from the next column on; the If at the far end,
+    on the For Each's row; the branch as long as the chain back along the
+    row below; the other back along the For Each's row (on a tie, `False`
+    along the For Each's row). Not when a connector would come within half
+    a cell of a node. So For Each → `Filter` → `Found?` (True: List Append
+    → back; False: back) is a flat diamond: `Filter` half a row above the
+    For Each's row, `Found?` on it two columns right, the List Append half
+    a row below, and `False` straight back along the row. With an Assign
+    on each branch, the `False` Assign sits between the For Each and the
+    If, and the `True` one below it;
   - the **`Cycle` connector leaves upwards or sideways**: going down costs
     extra, so it does only when that is clearly better. A loop of
     For Each → Aggregate → If (True back to the For Each) has the Aggregate
@@ -216,8 +256,7 @@ So that a result can be explained, not reproduced by hand:
   - an **If inside a loop** sends its connectors straight up, down or
     sideways, so it sits out on the far side of the ring, with a straight
     connector of up to two cells to or from the For Each. It is entered
-    straight too: For Each → `Filter` → `Found?` runs out along the top of
-    the ring, not up to `Filter` and diagonally back down into `Found?`;
+    straight too, unless the ring closes at it (above);
   - branches inside a loop that both return become two lobes, above and
     below the For Each's row;
   - a **For Each inside a loop** is laid out as one on its own: its body
@@ -259,6 +298,21 @@ So that a result can be explained, not reproduced by hand:
   and back down into the node that reads the page. In a loop whose If is at the bottom,
   the nodes between the head and the If step out to the right instead,
   because the connector back up the column would run through them.
+- **An If's column taken back.** An If's branch to a join further left
+  (in the If's own column or one left of it) can lead on to a node with a
+  side branch of its own, which takes a cell in the If's column below the
+  If. The If's connector straight down to its other branch would run
+  through that cell. Then the If, with the nodes above it in its column
+  that lead only down to it, moves right to the first column that is free
+  from the highest of them down, and its other branch goes on down there.
+  That holds when their cells stay clear of the connectors drawn already,
+  their connectors run through no node and cross none drawn, and, for a
+  move of more than one column, every connector between them and the rest
+  of the flow runs along a row. So in
+  `If A → (True: Action → If B; False: Assign) → … → If C → (True: Action → End)`,
+  where If B's False branch joins If A's at the Assign, the Action and
+  If B go two columns right of If A. If C's Action takes the column
+  between, and If B's True branch comes straight down past it.
 - **No overlaps.** A node with a side branch is pushed below everything
   already placed in the columns to its right — unless its only side branch
   is a plain chain, ending separately or rejoining, and no node to its
@@ -283,8 +337,12 @@ So that a result can be explained, not reproduced by hand:
   other.
 - **Exception handlers** start their own flow on `Start`'s row, two columns
   to the right of everything placed before them, in their existing
-  left-to-right order. Nodes that nothing leads to are treated the same
-  way, after the handlers.
+  left-to-right order. The gap is wider when a note linked to the flow on
+  the left is too wide for it: enough columns for the widest such note
+  (wrapped, not a label) to fit between the two flows' nodes and their
+  margins. So the note sits beside its node rather than beyond the next
+  flow: a note of 80 characters takes five columns. Nodes that nothing
+  leads to are treated the same way, after the handlers.
 - **Note text.** Service Studio shows a note with exactly the line breaks
   its text has and cuts a longer line off with "…", so the text is first
   **unwrapped**, then **wrapped at 100 characters**:
@@ -501,7 +559,37 @@ So that a result can be explained, not reproduced by hand:
   more, and taller by the row the shape adds. Without the straight-down
   condition, a `Raise Exception` fed from several columns drew
   connectors straight up through the nodes below it: 8,457 more through
-  a node. Not dry-run against a live module.
+  a node. Not dry-run against a live module. An If's column taken back,
+  branches turning onto an end's row, wider gaps between flows for notes,
+  For Each loops centred on their whole height and rings that close at an
+  If (2026-11-30): against the mock, on 10,700 random flows with and
+  without loops, 1,163 changed, 529 better on the score and 9 worse (a
+  row or a crossing each). Connectors through a node went from 606 to
+  559, and within half a cell of a node from 15,029 to 14,928; height fell
+  0.7%, crossings rose by 10, and diagonals by 5% (a centred For Each's
+  connectors fan out). The two rules for Ifs and ends alone changed 31 of
+  those flows, all better, with 48 fewer connectors through a node. On
+  8,332 flows with shared `Raise Exception` nodes, 427 changed: 208
+  better, 22 worse, 105 fewer through a node, 83 more crossings. On 2,800
+  flows with loops, 407 changed: 192 better, 2 worse, height down 1%.
+  With an exception handler flow beside each of 600 random flows with
+  notes, the total length of note links fell 15%. Links across a note
+  went from 233 to 175 and across a node from 181 to 165; no notes
+  overlapped. Of the hand-drawn fixtures, only
+  `For Each → If → (Assign → back; back)` changed, into a flat triangle.
+  Second runs moved nothing anywhere. What the conditions prevent:
+  - moving an If's column more than one place with a diagonal connector
+    drew long diagonals across the flow;
+  - turning a branch onto an end's row past empty cells pushed later
+    nodes a row down;
+  - choosing every loop's arrangement by its centred cost turned rings
+    upside down;
+  - centring a loop whose nodes lead out of it (to a shared
+    `Raise Exception`) ran that connector close past the node below the
+    For Each and pushed it a row down. 322 flows came out worse when such
+    loops were centred half a row whenever they could be.
+
+  Not dry-run against a live module.
 - **Long connectors can still pass through nodes.** A connector running
   straight down a column to a join below other nodes of that column (an
   early exit from high up), or a long diagonal into a join with many
