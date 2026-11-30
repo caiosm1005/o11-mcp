@@ -665,6 +665,15 @@ namespace ServiceStudioBridge.Layout
                         for (var move = Max(-(hs.Skip(1).Min() + hs.Skip(1).Max()) / 2, -most); move < 0; move++) if (Clear(move)) return move;
                         return 0;
                     }
+                    // Half height (below): true when the arrangement can be drawn half as tall.
+                    bool FlatOf(int[] b) {
+                        for (var i = 0; i < m; i++) for (var j = i + 1; j < m; j++) if (b[2 + i] == b[2 + j] && Abs(b[2 + m + i] - b[2 + m + j]) < 2) return false;
+                        foreach (var e in E) for (var j = 0; j < m; j++) {
+                            int ax = b[2 + e[0]], ay = b[2 + m + e[0]], bx = b[2 + e[1]], by = b[2 + m + e[1]];
+                            if (j != e[0] && j != e[1] && Near(ax, ay, bx, by, b[2 + j], b[2 + m + j]) && !Near(ax, 2 * ay, bx, 2 * by, b[2 + j], 2 * b[2 + m + j])) return false;
+                        }
+                        return true;
+                    }
                     var finals = Search(false);
                     if (finals == null) return new int[0][];
                     var best = finals[0];
@@ -714,29 +723,70 @@ namespace ServiceStudioBridge.Layout
                     var closing = Closing();
                     if (closing != null) best = closing;
                     // A For Each keeps the cheapest arrangement when it can be centred on its
-                    // loop (below), or needs no moving up for that. When it can't (centring
-                    // would bring a connector too close to a node), it takes the one of
-                    // those the search ends with that can, and costs least once centred, if
-                    // any, no taller than the cheapest. On a tie, the one that keeps most pairs
+                    // loop (below), or needs no moving up for that, and, in a loop with a For
+                    // Each inside it, each of those is centred on its own body, judged as
+                    // drawn (at half height when it can be). When not, it takes the one of
+                    // those the search ends with that is, and costs least centred (as drawn,
+                    // in a loop with a For Each inside it), if any, no taller than the
+                    // cheapest and, in such a loop, reaching no further below the For Each. On a tie, the one that keeps most pairs
                     // of nodes in the cheapest one's order top to bottom (one above the other,
                     // or level), then the cheapest as found. The cheapest stays at hand, for
                     // Place to fall back on.
                     var cheapest = finals[0];
                     if (closing == null && isLoop[F] && m > 1) {
-                        int[] Halves(int[] s) { return seq.Select((x, i) => 2 * s[2 + m + i]).ToArray(); }
+                        var nested = seq.Skip(1).Any(x => isLoop[x]);
+                        int[] Halves(int[] s) { var f = nested && FlatOf(s); return seq.Select((x, i) => (f ? 1 : 2) * s[2 + m + i]).ToArray(); }
                         int Want(int[] hs) { return -(hs.Skip(1).Min() + hs.Skip(1).Max()) / 2; }
-                        bool Fits(int[] s) { var hs = Halves(s); return Want(hs) >= 0 || Centring(s, hs, 1 << 20) == Want(hs); }
+                        // Each For Each inside the loop sits within half a row of the middle of its own body.
+                        bool Inner(int[] hs) {
+                            foreach (var L in seq.Select((x, i) => i).Where(i => i > 0 && isLoop[seq[i]])) {
+                                var own = seq.Select((x, i) => i).Where(i => within[i].Contains(L)).ToList();
+                                if (own.Count == 0) continue;
+                                var off = own.Min(i => hs[i]) + own.Max(i => hs[i]) - 2 * hs[L];
+                                if (off > 1 || off < -1) return false;
+                            }
+                            return true;
+                        }
+                        bool Fits(int[] s) { var hs = Halves(s); return (Want(hs) >= 0 || Centring(s, hs, 1 << 20) == Want(hs)) && (!nested || Inner(hs)); }
+                        // How far below the For Each it reaches, centred as far as it can be.
+                        int Low(int[] s) { var hs = Halves(s); return hs.Skip(1).Max() + Centring(s, hs, 1 << 20); }
+                        // Its cost as drawn (at half height when it can be, in a loop with a For
+                        // Each inside it) and centred. A loop that goes up from the For Each is
+                        // costed as if centred too, which favours it: it tucks in above.
+                        int Drawn(int[] s) { var hs = Halves(s); var mv = Want(hs); return Energy(s, hs.Select((y, i) => i == 0 ? y : y + mv).ToArray()); }
                         int Tall(int[] s, bool centre) {
                             var hs = Halves(s); var mv = centre && Want(hs) < 0 ? Want(hs) : 0;
                             var ys = hs.Select((y, i) => i == 0 ? y : y + mv).ToArray();
                             return ys.Max() - ys.Min();
                         }
                         if (!Fits(best)) {
-                            var fit = finals.Select((s, rank) => new { s, rank }).Where(q => Fits(q.s) && Tall(q.s, true) <= Tall(best, false))
-                                .OrderBy(q => { var hs = Halves(q.s); var mv = Want(hs); return Energy(q.s, hs.Select((y, i) => i == 0 ? y : y + mv).ToArray()); })
+                            var fit = finals.Select((s, rank) => new { s, rank }).Where(q => Fits(q.s) && Tall(q.s, true) <= Tall(best, false) && (!nested || Low(q.s) <= Low(best)))
+                                .OrderBy(q => Drawn(q.s))
                                 .ThenBy(q => { var n = 0; for (var i = 1; i < m; i++) for (var j = i + 1; j < m; j++) if (Sign(q.s[2 + m + i] - q.s[2 + m + j]) != Sign(best[2 + m + i] - best[2 + m + j])) n++; return n; })
                                 .ThenBy(q => q.rank).FirstOrDefault();
-                            if (fit != null) best = fit.s;
+                            if (fit != null) {
+                                best = fit.s;
+                                // Then, in a loop with a For Each inside it, its nodes move a row
+                                // at a time, the move that lowers its cost as drawn and centred
+                                // most first, while that keeps every For Each centred, makes it no
+                                // taller than the cheapest, reaching no further below the For
+                                // Each, and runs no connector through a node.
+                                for (var lower = nested; lower; ) {
+                                    lower = false;
+                                    int[] pick = null; var cost = Drawn(best);
+                                    for (var i = 1; i < m; i++) foreach (var d in new[] { -1, 1 }) {
+                                        var t = best.ToArray(); t[2 + m + i] += d;
+                                        var taken = false;
+                                        for (var j = 0; j < m; j++) if (j != i && t[2 + j] == t[2 + i] && t[2 + m + j] == t[2 + m + i]) taken = true;
+                                        if (taken || E.Any(e => seq.Select((x, j) => j).Any(j => j != e[0] && j != e[1] && Through(t[2 + e[0]], t[2 + m + e[0]], t[2 + e[1]], t[2 + m + e[1]], t[2 + j], t[2 + m + j])))) continue;
+                                        if (!Fits(t) || Tall(t, true) > Tall(cheapest, false) || Low(t) > Low(cheapest)) continue;
+                                        var c = Drawn(t);
+                                        if (c < cost) { cost = c; pick = t; }
+                                    }
+                                    if (pick != null) { best = pick; lower = true; }
+                                }
+                                best = best.ToArray(); best[1] = Energy(best, seq.Select((x, i) => 2 * best[2 + m + i]).ToArray()); best[0] = best[1];
+                            }
                         }
                     }
                     blockEdges.AddRange(edges);
@@ -751,12 +801,7 @@ namespace ServiceStudioBridge.Layout
                     // cell of a node it wasn't that close to before. So a ring of
                     // For Each → A → B → C → back is a flat diamond, A half a row above
                     // the For Each's row, B on it and C half a row below.
-                    var flat = true;
-                    for (var i = 0; i < m; i++) for (var j = i + 1; j < m; j++) if (best[2 + i] == best[2 + j] && Abs(best[2 + m + i] - best[2 + m + j]) < 2) flat = false;
-                    foreach (var e in E) for (var j = 0; j < m && flat; j++) {
-                        int ax = best[2 + e[0]], ay = best[2 + m + e[0]], bx = best[2 + e[1]], by = best[2 + m + e[1]];
-                        if (j != e[0] && j != e[1] && Near(ax, ay, bx, by, best[2 + j], best[2 + m + j]) && !Near(ax, 2 * ay, bx, 2 * by, best[2 + j], 2 * best[2 + m + j])) flat = false;
-                    }
+                    var flat = FlatOf(best);
                     // Two rows: a For Each's ring that takes three rows or more (with no
                     // loop inside it) goes in the two half-height rows beside the For Each
                     // instead, when the search finds an arrangement there that costs at

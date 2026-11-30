@@ -226,14 +226,25 @@ So that a result can be explained, not reproduced by hand:
     up, when the For Each's own connectors reach a row further below its
     row than above it and that turns no straight connector of an If
     diagonal — moved further, that connector, drawn later, runs close past
-    the node below the For Each and pushes it down a row. When the
-    cheapest arrangement can't be centred all the way, the For Each takes,
-    of the arrangements the search ends with, the one that can and costs
-    least once centred, no taller than the cheapest (on a tie, the one
-    keeping most pairs of nodes in the cheapest one's order top to
-    bottom). It goes back to the cheapest when that one puts the For Each
-    on a higher row, or when the other isn't centred all the way after
-    all;
+    the node below the For Each and pushes it down a row. A **For Each
+    inside the loop** is centred on its own body too: an arrangement counts
+    as centred only when each one sits within half a row of the middle of
+    its body, as drawn (at half height when it can be). When the cheapest
+    arrangement isn't centred, the For Each takes, of the arrangements the
+    search ends with, the one that is and costs least centred, no taller
+    than the cheapest (on a tie, the one keeping most pairs of nodes in the
+    cheapest one's order top to bottom). In a loop with a For Each inside
+    it, that cost is as drawn, the arrangement must reach no further below
+    the For Each than the cheapest, and its nodes then move a row at a
+    time, the move that lowers that cost most first, while every For Each
+    stays centred, it grows no taller, reaches no further down and no
+    connector runs through a node. It goes back to the cheapest when that
+    one puts the For Each on a higher row, or when the other isn't centred
+    all the way after all. So For Each → Aggregate → For Each → Assign → List
+    Append, each loop going back, is two flat triangles: the Aggregate half
+    a row above the outer For Each's row and the inner For Each half a row
+    below it, the Assign level with the outer For Each and the List Append
+    half a row below the inner one;
   - a ring that **closes at an If** — For Each → a chain of nodes → an If
     whose two branches both go back to the For Each, one through as many
     nodes as the chain has and the other through at most that many, and
@@ -577,6 +588,17 @@ So that a result can be explained, not reproduced by hand:
   went from 233 to 175 and across a node from 181 to 165; no notes
   overlapped. Of the hand-drawn fixtures, only
   `For Each → If → (Assign → back; back)` changed, into a flat triangle.
+  Inner For Each loops centred (2026-11-30, against 0.19.0): only loops
+  with a For Each inside changed — 80 of 2,800 random flows with loops,
+  14 better on the score and 9 worse (a row taller in tangles of three
+  nested loops with exceptions), height down; 190 of the 10,700 flows, 38
+  better and 26 worse; 153 of the 8,332 with shared exceptions, 47 better
+  and 39 worse, 20 more crossings. Height fell in every set, connectors
+  through a node stayed the same or fewer, note placement unchanged, the
+  hand-drawn fixtures unchanged, second runs moved nothing. Judging every
+  loop as drawn changed loops without one inside too, and scoring a loop
+  that goes up from its For Each as it really is, not as if centred,
+  made more flows taller: such a loop tucks in above.
   Second runs moved nothing anywhere. What the conditions prevent:
   - moving an If's column more than one place with a diagonal connector
     drew long diagonals across the flow;
