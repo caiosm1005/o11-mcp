@@ -69,7 +69,7 @@ and user).
 | `closeModule` | Closes a module's tab in Service Studio, as the tab's Close does; refuses unsaved changes unless told to discard them | Older builds have no `closeModule` |
 | `closeDialog` | Closes a dialog that blocks a module's tab, as its close button does: only Service Studio messages whose close answer commits nothing | Nothing answers a dialog: every call is "busy" until the user does |
 | `addDependency` | Adds a dependency on another module's public element to a module open in Service Studio, unsaved | `AddDependency` fails inside `applyModelApiCode` (upstream issue #10) |
-| `layoutFlows` | Lays out a module's logic flows on Service Studio's grid and wraps and places their notes, as one unsaved, undoable step | Layout is the agent's to do by hand, flow by flow (SKILL.md § 3.1) |
+| `layoutFlows` | Lays out a module's logic flows on Service Studio's grid, wraps and places their notes, and formats their expressions and SQL statements, as one unsaved, undoable step | Layout is the agent's to do by hand, flow by flow (SKILL.md § 3.1) |
 | `uploadModules` | Uploads open modules to the environment as new versions, without publishing them, as Service Studio's Upload command does; one at a time, each with its result | Only `omlPublish`, which also compiles and deploys |
 | `createApplication` | Creates an empty application on the server: name, kind, description, primary colour, icon | No way to create an application |
 | `updateApplication` | Changes an application's name, description, primary colour or icon, or converts it to Service | No way to edit an application |
@@ -235,7 +235,10 @@ How the bridge fits with SKILL.md:
   `flows` names) in one call, flows a developer drew included, so use it where the project has
   adopted it. Run it once the edit session has ended (after the last `omlMerge` and
   `endOmlEditSession`): it refuses while a session is open, because that session's next merge
-  would put the old positions back. A project can run it from a hook after every merge.
+  would put the old positions back. It also formats every expression and SQL statement of the
+  flows it lays out (the whitespace only: `and`/`or` ending lines, groups and subqueries on lines
+  of their own; `bridge/LAYOUT.md` § Expressions, § SQL), so don't lay those out by hand. A project
+  can run it from a hook after every merge.
 - **Uploading without publishing?** `uploadModules` adds a version on the server for each module,
   as Service Studio's Upload does: nothing is compiled or deployed, and the published version stays
   as it is. Like `omlPublish` (§ 3.2), call it only when the user asks to upload. It uploads the
@@ -387,7 +390,7 @@ The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startu
 inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
 isn't scripted yet) and the .NET 10 SDK.
 
-**Current version: 0.20.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.21.0.** An installed bridge reports its version in `status` (`Bridge`) and
 in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
 is older than 0.2.0.
 

@@ -1,8 +1,10 @@
 # Layout — the standard layout of logic flows
 
-**Read this only when changing the layout** (`bridge/src/Layout/FlowLayout.cs`). Agents never
-need it: they call the bridge's `layoutFlows`, or a project's hook calls it after each merge.
-All an author needs is to set no positions and to write notes as one-liners linked to their node.
+**Read this only when changing the layout** (`bridge/src/Layout/FlowLayout.cs`, and
+`ExpressionFormat.cs` and `SqlFormat.cs` beside it). Agents never need it: they call the bridge's
+`layoutFlows`, or a project's hook calls it after each merge. All an author needs is to set no
+positions, to write notes as one-liners linked to their node, and not to bother laying out
+expressions and SQL by hand.
 
 `FlowLayout.Arrange` moves the nodes of every logic flow of a module — server, service, client,
 screen, data and REST actions — onto Service Studio's grid, and wraps and places their comment
@@ -10,17 +12,21 @@ notes. It moves nodes and wraps note text, nothing else, and it knows nothing of
 it works on a plain flowchart (`bridge/src/Layout/Flow.cs`) of each node's kind, position and
 targets in branch order, and each note's text and links. The bridge's `layoutFlows`
 (`bridge/src/Studio.Layout.cs`) reads that flowchart from the open module through the Model API,
-runs the layout, and writes the positions and texts that changed back as one undoable command.
+runs the layout, formats the flows' expressions and SQL statements (§ Expressions, § SQL), and
+writes the positions and texts that changed back as one undoable command.
 The positions and line breaks are computed, not chosen by anyone: the same flow always comes out
 the same, whoever runs it. That is why notes are authored as one-liners.
 
 A dry run (`layoutFlows` with `dryRun`) changes nothing and reports what would change: the counts
-(`FlowsScanned`, `FlowsChanged`, `NodesMoved`, `NotesWrapped`) and, per flow, the nodes and notes
-that would move out of all of them, and the notes whose text would be wrapped:
+(`FlowsScanned`, `FlowsChanged`, `NodesMoved`, `NotesWrapped`, `ExpressionsFormatted`,
+`SqlFormatted`) and, per flow, the nodes and notes that would move out of all of them, and the
+notes whose text would be wrapped (`Flows`), and the expressions and statements that would be
+formatted (`Formatted`):
 
 ```
 /Customer_GetByEmail: 2 of 6
 /Order_Submit: 9 of 23, 1 wrapped
+/Order_Submit: 3 expressions, 1 SQL statement
 ```
 
 `flows` takes flow **paths** or plain **names**, comma-separated: a top-level action's path is
@@ -443,6 +449,101 @@ So that a result can be explained, not reproduced by hand:
   keep their order: ordering by it would make a second run start from
   another order and land elsewhere.
 
+## Expressions
+
+Every expression of a flow's action — an If's condition, an Assign's values, an argument, a SQL
+node's Max Records, a variable's default — is laid out the way C# or JavaScript code would be,
+changing only the whitespace between its tokens:
+
+- **Operators** get one space on each side (`1 + 1 = 2`); a sign none after it (`-X`), `not` one;
+  a comma one after it and none before; a dot and the brackets of a call or an index none
+  (`Trunc(12.3)`, `List[0].Name`); a record's braces one inside (`{ A: 1 }`).
+- **`and` and `or` end their line**, the next operand starting the line below:
+
+  ```
+  MyVar1 and
+  MyVar2 or
+  MyVar3
+  ```
+- **A bracketed group that stands alone** — the whole expression, an operand of `and` or `or`, or
+  after `not` — opens onto lines of its own, its content a level (4 spaces) in. So does one with
+  an `and` or `or` inside it anywhere:
+
+  ```
+  (
+      MyVar and
+      (
+          1 + 1 = 2
+      )
+  ) and
+  If(1 + 1 = 2, True, False)
+  ```
+- **A call, list or record stays on its line** unless an `and`, an `or` or a comment is inside it:
+  then its items go one per line, a level in, each laid out as above, the closing bracket back on
+  a line of its own. So `If(A and B, "x", "y")` takes five lines, `If(X, 1, 2)` one.
+- **The expression is trimmed**: no empty lines or spaces before or after it.
+- **A text literal or a date is never touched**, line breaks and spaces inside it included.
+- A `//` comment goes on its own line before an operand, or stays at the end of the line it ended.
+
+An expression is left exactly as it is when the formatter can't take it apart safely: a character
+it doesn't know, an unterminated literal, a comment inside an operand, or a type conversion
+(`mapTo`, whose implicit form Service Studio writes as `mapTo {  }`). So is one that didn't parse
+whole or names something unresolved, so a broken expression is never re-parsed into something
+else. Whatever it changes, it checks that the tokens came out the same, in the same order, and a
+second run changes nothing. A line break is written the way the module's other expressions write
+theirs (`\r\n` or `\n`).
+
+## SQL
+
+Every SQL node's statement is laid out on a 12-character gutter, changing only the whitespace
+between tokens, never a keyword's case, a name or a literal:
+
+```sql
+select      {Customer}.[Id],
+            {Customer}.[Name]
+from        {Customer}
+left join   {Country} on {Country}.[Id] = {Customer}.[CountryId]
+inner join  {Order} on
+                {Order}.[CustomerId] = {Customer}.[Id] and
+                {Order}.[IsActive] = 1
+where       {Customer}.[IsActive] = 1 and
+            (
+                {Customer}.[Email] = @Email or
+                {Customer}.[Id] = @CustomerId
+            )
+order by    {Customer}.[Name]
+```
+
+- **Each clause starts at the margin**, its keywords padded to 12 characters (`select      `,
+  `inner join  `, `insert into `, `delete from `), its content from column 13. A longer keyword
+  (`left outer join`) takes one space.
+- **One item per line** in a `select`, a `from`, an `update`'s `set` and a `values`, the comma at
+  the end of the line. A `select`'s `distinct` or `top (n)` stays on the `select`'s line, the items
+  starting on the next one, all at the gutter.
+- **One condition per line** in a `where` and a `having`, `and` / `or` at the end of the line (a
+  `between`'s `and` and those inside a `case` aren't split). A condition that is a bracketed group
+  (after a `not` too) opens and closes on lines of its own, its conditions 4 spaces further in.
+- **A join with one condition stays on one line.** Several break after `on`, one per line, 16
+  spaces in.
+- **A subquery** goes between brackets on lines of their own, its statement 4 spaces in with its
+  own gutter: `{Customer}.[Id] in` on the condition's line, `(` and `)` below it; a subquery that
+  starts a clause or an item opens on that line (`from        (`). A common table expression is
+  `with Name as` on a line of its own, then its query the same way.
+- **`insert into`** keeps its table and column list on one line; the `select` or `values` that
+  fills it starts on the next.
+- **`group by`, `order by`, `offset`, `fetch`, `option`, `for`** and the like run along their line.
+- **Comments** stay where they are: a `--` or `/* */` on its own line before a clause, an item or a
+  condition goes on its own line at that indentation, and one at the end of a line stays at its
+  end. A comment before a condition, other than the first inside a group, gets a blank line before
+  it; elsewhere a blank line before a comment is kept, and other blank lines go, except between
+  statements.
+
+A statement of another kind (`set`, `declare`, `merge`, `exec`, DDL) is kept exactly as written,
+and the statements around it are still laid out. A statement with a `begin` … `end` block anywhere
+leaves the whole node as it is, as does one the formatter can't take apart safely (an unknown
+character, an unterminated literal or comment, a comment inside an item). It checks that the tokens
+came out the same and in the same order, and a second run changes nothing.
+
 ## Known limits
 
 - **Verified on live modules:** server actions with Assign, If, For Each,
@@ -612,6 +713,19 @@ So that a result can be explained, not reproduced by hand:
     loops were centred half a row whenever they could be.
 
   Not dry-run against a live module.
+- **Expressions and SQL statements** (2026-12-01): checked against the formatters directly, not yet
+  in Service Studio. Expressions: the cases of § Expressions, multi-line text literals with `\n` and
+  `\r\n` line breaks, and 3,000 random expressions (calls, groups, lists, indexers, signs, `not`,
+  `like`, dates, comments, stray spaces and line breaks): a second run changed none, and those left
+  as they were were already laid out or not taken apart (glued words such as `1like`). The examples
+  of a team's own expression guideline came out unchanged. SQL: the shapes of § SQL, CTE chains,
+  `cross apply`, derived tables, `union all`, `group by` / `having`, `into`, `for json`, `option`,
+  signs, `between` and `case` inside conditions, comments at every place, `set nocount on` and
+  `merge` kept as written, a `begin` block left whole; and the 18 complete statements in a team's
+  SQL guidelines, written to the same layout: all came out unchanged but the one written
+  deliberately wrong. Not dry-run against a live module.
+- **A multi-line `/* */` comment keeps its own line breaks and spaces**: moved to another
+  indentation, its continuation lines don't move with it.
 - **Long connectors can still pass through nodes.** A connector running
   straight down a column to a join below other nodes of that column (an
   early exit from high up), or a long diagonal into a join with many

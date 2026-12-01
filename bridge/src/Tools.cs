@@ -245,11 +245,12 @@ internal static class Tools
             a => Studio.SetReferenceTenantIdentifier(Text(a, "host"), Required(a, "module"), Required(a, "producer"), Required(a, "entity"), RequiredFlag(a, "value")),
             ReadOnly: false),
         new("layoutFlows",
-            "Lays out the logic flows of a module open in Service Studio: every node on Service Studio's grid, and comment notes wrapped and placed. " +
-            "The changed positions go into the module as one unsaved, undoable step (Layout Flows); nothing is saved or published. " +
+            "Lays out the logic flows of a module open in Service Studio: every node on Service Studio's grid, comment notes wrapped and placed, " +
+            "and every expression and SQL statement in them formatted (only their whitespace changes; one that can't be taken apart safely is left as it is). " +
+            "The changes go into the module as one unsaved, undoable step (Layout Flows); nothing is saved or published. " +
             "It rearranges flows a developer drew too, unless flows names some. It refuses while Service Studio's own server has an edit session " +
             "or unmerged changes on the module, whose next omlMerge would put the old positions back: run it after the session's last merge and " +
-            "endOmlEditSession. dryRun says what would move and changes nothing.",
+            "endOmlEditSession. dryRun says what would move or be formatted and changes nothing.",
             [Host, new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
                 new("flows", "string", "Flows to lay out, by path or name, comma-separated (\"/Customer_CreateOrUpdate\" or \"Customer_CreateOrUpdate\"). Empty: every logic flow."),
                 new("dryRun", "boolean", "Say what would move and change nothing.")],

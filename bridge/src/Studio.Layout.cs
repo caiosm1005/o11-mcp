@@ -5,9 +5,10 @@ namespace ServiceStudioBridge;
 
 /// <summary>
 /// layoutFlows: reads an open module's logic flows into the plain flowchart model (Layout/Flow.cs),
-/// runs the layout (Layout/FlowLayout.cs), and writes the positions and note texts that changed
-/// back to the module as one undoable command. Only the public Model API (OutSystems.Model.V1) and
-/// Service Studio's public Command are used, all looked up by name.
+/// runs the layout (Layout/FlowLayout.cs), formats the flows' expressions and SQL statements
+/// (Layout/ExpressionFormat.cs, Layout/SqlFormat.cs), and writes what changed back to the module as
+/// one undoable command. Only the public Model API (OutSystems.Model.V1) and Service Studio's public
+/// Command are used, all looked up by name.
 /// </summary>
 internal static partial class Studio
 {
@@ -21,6 +22,10 @@ internal static partial class Studio
         public required PropertyInfo True, False, Cycle, Next, Conditions, Otherwise;
         public required PropertyInfo NodeConnectors, NoteConnectors, ConnectorTarget;
         public required MethodInfo Execute;                // Command.Execute(PresenterContext, string, Action)
+        public required MethodInfo Expressions;            // IObjectSignature.GetAllDescendantsOfType<IExpression>()
+        public required PropertyInfo ExpressionText, ExpressionRoot, NodeChildren, Statement;
+        public required Type SqlNode, Snippet, Identifier, FunctionCall;
+        public required PropertyInfo Binding, Function;
     }
 
     private static FlowMembers? flowMembers;
@@ -48,6 +53,10 @@ internal static partial class Studio
         var forEach = ModelType("OutSystems.Model.Logic.Nodes.IForEachNode");
         var switchNode = ModelType("OutSystems.Model.Logic.Nodes.ISwitchNode");
         var command = Reflect.FindType("ServiceStudio.Commands.Command", "ServiceStudio.Framework");
+        var expression = ModelType("OutSystems.Model.Expressions.IExpression");
+        var sqlNode = ModelType("OutSystems.Model.Logic.Nodes.ISQLNode");
+        var identifier = ModelType("OutSystems.Model.Expressions.Nodes.IIdentifier");
+        var functionCall = ModelType("OutSystems.Model.Expressions.Nodes.IFunctionCall");
 
         return flowMembers = new FlowMembers
         {
@@ -83,6 +92,18 @@ internal static partial class Studio
             ConnectorTarget = Property(ModelType("OutSystems.Model.Logic.IActionConnector"), "Target"),
             Execute = command.GetMethods(BindingFlags.Public | BindingFlags.Static)
                 .Single(m => m.Name == "Execute" && m.GetParameters() is { Length: 3 } p && p[1].ParameterType == typeof(string) && p[2].ParameterType == typeof(System.Action)),
+            Expressions = (signature.GetMethod("GetAllDescendantsOfType") ?? throw new BridgeException("IObjectSignature.GetAllDescendantsOfType is missing"))
+                .MakeGenericMethod(expression),
+            ExpressionText = Property(expression, "Text"),
+            ExpressionRoot = Property(expression, "Root"),
+            NodeChildren = Property(ModelType("OutSystems.Model.Expressions.Nodes.IExpressionNode"), "Children"),
+            Statement = Property(sqlNode, "Statement"),
+            SqlNode = sqlNode,
+            Snippet = ModelType("OutSystems.Model.Expressions.Nodes.IExpressionSnippet"),
+            Identifier = identifier,
+            FunctionCall = functionCall,
+            Binding = Property(identifier, "Binding"),
+            Function = Property(functionCall, "Function"),
         };
     }
 
@@ -120,11 +141,22 @@ internal static partial class Studio
         // Read in Service Studio's context; lay out outside it, so the window stays responsive.
         var model = new List<Flow>();
         var read = new List<(object Node, FlowNode Copy, int X, int Y, string? Text)>();
-        InContext(tab, $"Reading the flows of {module}", () => ReadFlows(m, eSpace, model, read), wait: true);
+        var texts = new List<CodeText>();
+        InContext(tab, $"Reading the flows of {module}", () => ReadFlows(m, eSpace, model, read, texts), wait: true);
         var report = FlowLayout.Arrange(model, only);
 
+        // Expressions and SQL statements, laid out with the line breaks the module already uses.
+        var newline = texts.Count(t => t.Text.Contains("\r\n")) > texts.Count(t => t.Text.Replace("\r\n", "").Contains('\n')) ? "\r\n"
+            : texts.Any(t => t.Text.Contains('\n')) ? "\n" : Environment.NewLine;
+        var formatted = new List<(CodeText Code, string Text)>();
+        foreach (var code in texts.Where(t => only.Length == 0 || only.Any(name => t.Path == name || t.Path.EndsWith("/" + name))))
+        {
+            var text = code.Sql ? SqlFormat.Format(code.Text, newline) : ExpressionFormat.Format(code.Text, newline);
+            if (text != code.Text) formatted.Add((code, text));
+        }
+
         var changed = read.Where(r => r.Copy.X != r.X || r.Copy.Y != r.Y || r.Copy.Kind == NodeKind.Comment && r.Copy.Text != r.Text).ToList();
-        if (!dryRun && changed.Count > 0)
+        if (!dryRun && (changed.Count > 0 || formatted.Count > 0))
         {
             InContext(tab, $"Laying out the flows of {module}", () =>
             {
@@ -143,35 +175,77 @@ internal static partial class Studio
                             m.Text.SetValue(node, copy.Text);
                         }
                     }
+
+                    foreach (var (code, text) in formatted)
+                    {
+                        (code.Sql ? m.Statement : m.ExpressionText).SetValue(code.Owner, text);
+                    }
                 };
                 m.Execute.Invoke(null, [Reflect.Call(tab, "GetPresenterContext"), "Layout Flows", write]);
             }, wait: true);
         }
 
+        var touched = changed.Count > 0 || formatted.Count > 0;
         return Scoped(connection, new
         {
             Module = module,
-            Status = dryRun ? "dryRun" : changed.Count == 0 ? "unchanged" : "laidOut",
+            Status = dryRun ? "dryRun" : touched ? "laidOut" : "unchanged",
             FlowsScanned = report.Scanned,
             FlowsChanged = report.Changing,
             NodesMoved = report.Moving,
             NotesWrapped = report.Wrapping,
+            ExpressionsFormatted = formatted.Count(f => !f.Code.Sql),
+            SqlFormatted = formatted.Count(f => f.Code.Sql),
             Flows = report.Lines.Take(200).ToList(),
-            Note = !dryRun && changed.Count > 0 ? "Unsaved in Service Studio, as one undoable step (Layout Flows)." : null,
+            Formatted = formatted.GroupBy(f => f.Code.Path).Select(g => g.Key + ": " + Counted(g.Count(f => !f.Code.Sql), "expression") + (g.Any(f => f.Code.Sql) ? ", " + Counted(g.Count(f => f.Code.Sql), "SQL statement") : ""))
+                .Take(200).ToList(),
+            Note = !dryRun && touched ? "Unsaved in Service Studio, as one undoable step (Layout Flows)." : null,
             Warning = warning,
         });
     }
 
-    /// <summary>Every action's nodes into the model, with each real node and its values as read.</summary>
-    private static void ReadFlows(FlowMembers m, object eSpace, List<Flow> model, List<(object, FlowNode, int, int, string?)> read)
+    private static string Counted(int n, string what) => n + " " + what + (n == 1 ? "" : "s");
+
+    /// <summary>An expression's text or a SQL node's statement, where it is and who holds it.</summary>
+    private sealed record CodeText(object Owner, string Path, string Text, bool Sql);
+
+    /// <summary>
+    /// True when an expression parsed whole, every name in it resolved: only then is its text set
+    /// again, so a broken expression is never re-parsed into something else.
+    /// </summary>
+    private static bool Sound(FlowMembers m, object? node, int depth = 0)
+    {
+        if (node == null || depth > 200 || m.Snippet.IsInstanceOfType(node)) return false;
+        if (m.Identifier.IsInstanceOfType(node) && m.Binding.GetValue(node) == null) return false;
+        if (m.FunctionCall.IsInstanceOfType(node) && m.Function.GetValue(node) == null) return false;
+        return Reflect.Enumerate(m.NodeChildren.GetValue(node)).All(c => Sound(m, c, depth + 1));
+    }
+
+    /// <summary>
+    /// Every action's nodes into the model, with each real node and its values as read; and every
+    /// expression in the action that parsed whole, and every SQL node's statement.
+    /// </summary>
+    private static void ReadFlows(FlowMembers m, object eSpace, List<Flow> model, List<(object, FlowNode, int, int, string?)> read, List<CodeText> texts)
     {
         foreach (var action in Reflect.Enumerate(m.Actions.Invoke(eSpace, null)))
         {
             var flow = new Flow { Path = PathOf(m, action) };
+            foreach (var expression in Reflect.Enumerate(m.Expressions.Invoke(action, null)))
+            {
+                if (m.ExpressionText.GetValue(expression) is string text && text.Trim().Length > 0 && Sound(m, m.ExpressionRoot.GetValue(expression)))
+                {
+                    texts.Add(new CodeText(expression, flow.Path, text, false));
+                }
+            }
             var nodes = Reflect.Enumerate(m.Nodes.GetValue(action));
             var copies = new Dictionary<object, FlowNode>(ReferenceEqualityComparer.Instance);
             foreach (var node in nodes)
             {
+                if (m.SqlNode.IsInstanceOfType(node) && m.Statement.GetValue(node) is string statement && statement.Trim().Length > 0)
+                {
+                    texts.Add(new CodeText(node, flow.Path, statement, true));
+                }
+
                 var kind = m.Kinds.FirstOrDefault(k => k.Type.IsInstanceOfType(node)).Kind;
                 var copy = new FlowNode
                 {
