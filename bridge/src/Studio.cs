@@ -442,6 +442,7 @@ internal static partial class Studio
             OpenModule = Check(OpenModuleMembers),
             CloseModule = Check(() => CloseMembers()),
             CloseDialog = Check(CloseDialogMembers),
+            CompareAndMerge = Check(() => MergeMembers()),
             AddDependency = addDependency,
             // addDependency refuses while Service Studio's MCP server has a session on the module.
             EditSessionCheck = Check(() => McpSessionStateMembers()),

@@ -38,12 +38,12 @@ soon as the official server covers the same thing: see [Rules for agents](#rules
    fixes this file describes may be missing: offer the update
    ([Offering to install](#offering-to-install-agents)) before you go on. If the user declines,
    carry on with what the installed bridge offers, and don't offer again in the same
-   conversation. `status` also gives `Capabilities`: whether `openModule`, `closeModule`, `closeDialog`, `addDependency`,
+   conversation. `status` also gives `Capabilities`: whether `openModule`, `closeModule`, `closeDialog`, `compareModule` and `mergeModule` (`CompareAndMerge`), `addDependency`,
    `layoutFlows`, the application tools (`Applications`), `createModule`, `cloneModule`, `moveModule`, `convertModule`,
    `setReferenceTenantIdentifier` (`ReferenceTenantIdentifier`), `getElementConsumers`'
    usage counts and parts (`UsageCount`) and the dialog watch (`DialogWatch`) work with this Service Studio build, which updates itself. When one
    isn't `ok`, don't call it: tell the user, and give the official way (ask them to open or close the
-   module, to answer a dialog, to add the dependency in Manage Dependencies, to create or convert it in Service
+   module, to answer a dialog, to merge in Compare and Merge, to add the dependency in Manage Dependencies, to create or convert it in Service
    Studio, or to run Find Usages in all Modules there).
 
 ## What the bridge covers
@@ -66,8 +66,10 @@ and user).
 | `listReferenceable` | The producers a module can reference, with signature hashes | No equivalent of Manage Dependencies' list |
 | `getApplicationDependencies` | An application's dependencies on other applications | No application-level view |
 | `openModule` | Opens a module in a new Service Studio tab, as Open from environment does: the published version, or `version` (`latest`, a number); no file is written | Older builds have no `openModule` |
-| `closeModule` | Closes a module's tab in Service Studio, as the tab's Close does; refuses unsaved changes unless told to discard them | Older builds have no `closeModule` |
+| `closeModule` | Closes a module's tab in Service Studio, as the tab's Close does, asking nobody; refuses unsaved changes unless `force` (Don't Save) | Older builds have no `closeModule`; newer ones always ask the developer whether to save |
 | `closeDialog` | Closes a dialog that blocks a module's tab, as its close button does: only Service Studio messages whose close answer commits nothing | Nothing answers a dialog: every call is "busy" until the user does |
+| `compareModule` | Compares an open module with a server version three ways, as Compare and Merge does but with no window: each element that differs, where it changed, conflicts | `omlMerge` is two-way against the edit session's snapshot; Compare and Merge is a window |
+| `mergeModule` | Merges a server version into an open module three ways, with Service Studio's automatic resolution and per-element sides, as one undoable step; the tab is then based on that version | After another developer publishes, `omlPublish` refuses a concurrent publication and only 1-Click Publish's merge window fixes it |
 | `addDependency` | Adds a dependency on another module's public element to a module open in Service Studio, unsaved | `AddDependency` fails inside `applyModelApiCode` (upstream issue #10) |
 | `layoutFlows` | Lays out a module's logic flows on Service Studio's grid, wraps and places their notes, and formats their expressions and SQL statements, as one unsaved, undoable step | Layout is the agent's to do by hand, flow by flow (SKILL.md § 3.1) |
 | `uploadModules` | Uploads open modules to the environment as new versions, without publishing them, as Service Studio's Upload command does; one at a time, each with its result | Only `omlPublish`, which also compiles and deploys |
@@ -98,8 +100,11 @@ Requests that need the bridge, because Service Studio's own server can't answer 
 - "What does application A depend on?": `getApplicationDependencies`.
 - "Open module X": `openModule`; "…on its latest (unpublished) version": `openModule` with
   `version: "latest"`.
-- "Close module X", "close the tabs you opened": `closeModule`.
+- "Close module X", "close the tabs you opened": `closeModule`. "Close it without saving", "don't save", "discard
+  the changes and close it": the bridge's `closeModule` with `force: true`, even where Service Studio has its own.
 - "Close that error", a tab busy with a message your call raised: `closeDialog`.
+- "What changed on the server?", `omlPublish` refusing a concurrent publication: `compareModule`; "merge the server's
+  version in": `mergeModule`.
 - "Add a dependency on X", or any change that uses another module's element ("create a wrapper
   for action X in module M"): `addDependency`.
 - "Lay out the flows", "tidy up this action": `layoutFlows`.
@@ -119,7 +124,7 @@ Requests that need the bridge, because Service Studio's own server can't answer 
 How the bridge fits with SKILL.md:
 
 - **Naming an open module.** Where a bridge tool acts on a module open in Service Studio
-  (`closeModule`, `closeDialog`, `addDependency`, `layoutFlows`, `uploadModules`, `cloneModule`'s source, `moveModule`,
+  (`closeModule`, `closeDialog`, `compareModule`, `mergeModule`, `addDependency`, `layoutFlows`, `uploadModules`, `cloneModule`'s source, `moveModule`,
   `convertModule`, `setReferenceTenantIdentifier`), `module` takes what Service Studio's own tools take as
   `eSpaceName`: the `tabId` from `listOpenModules`, the module's `key` (with or without dashes) or
   its name. So pass the same value to both servers. A tabId or key names that tab exactly, and it
@@ -155,10 +160,32 @@ How the bridge fits with SKILL.md:
   "Service Studio is busy" below); a server operation, such as a publish, running on it (wait for
   it); or unsaved changes, merged ones included, which only a publish (`omlPublish`) or an upload
   (`uploadModules`) puts on the server. A module with a local file stays unsaved after an upload,
-  which doesn't save the file: a publish saves it first. Tell the user then, and pass `discardChanges: true` only
-  when they say to drop those changes: they're gone for good, and a module never published
-  (`createModule`, `cloneModule`) goes with them. A window's last module tab closes like any other:
-  the window stays, on its start page.
+  which doesn't save the file: a publish saves it first. Tell the user then, and pass `force: true`
+  only when they say to drop those changes: it closes the tab as the save question's Don't Save
+  does, so they're gone for good, and a module never published (`createModule`, `cloneModule`)
+  goes with them. `force` answers only the save question: the other refusals stay. (`discardChanges`
+  is its older name.) A window's last module tab closes like any other: the window stays, on its
+  start page.
+- **Closing without the save question.** Service Studio's own `closeModule` asks the developer to
+  Save, Don't Save or Keep Open whenever the module has unsaved changes, merged ones included. When
+  the user has said to drop them ("close it without saving"), use the bridge's `closeModule` with
+  `force: true` instead, even where the server has its own: it closes as Don't Save does, with no
+  question. Without that, use Service Studio's, and tell the user first that it will ask.
+- **Merging a newer server version (concurrent publication).** `omlPublish` refuses a tab whose
+  base is older than the server's newest version ("A concurrent publication was detected"), as
+  when someone published after the tab was opened. `omlMerge` can't fix it: it's two-way against
+  the edit session's snapshot. `compareModule` shows what differs between the tab and the server
+  version, three ways against the version both have in common, which Service Studio finds by the
+  tab's version history: each element, where it changed (the tab, the server, both), conflicts, and
+  what the merge does with it by default. `mergeModule`, when the user asks, merges it in with
+  Service Studio's automatic resolution (both sides' changes kept); `take` picks a side for an
+  element by its key or path (`local`, `foreign`, or `both` where Service Studio can merge them), and
+  an unresolved conflict needs one: it refuses, changing nothing, until every conflict has a side.
+  The merge is one undoable step, unsaved, and records the tab as based on that version, so the
+  next `omlPublish` goes through. Neither opens a window: Service Studio only shows its progress
+  while it downloads and compares, and a call on a large module that takes longer answers
+  `running`: call again with the same arguments. End any edit session before `mergeModule`, and
+  check `getValidationMessages` after it.
 - **One tab change at a time.** Opening, closing or bringing forward a tab makes Service Studio
   swap its windows' views, and a close while another tab was being opened has crashed it. So
   the bridge makes its own tab changes (`openModule`, `closeModule`, `createModule`,
@@ -390,7 +417,7 @@ The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startu
 inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
 isn't scripted yet) and the .NET 10 SDK.
 
-**Current version: 0.21.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.22.0.** An installed bridge reports its version in `status` (`Bridge`) and
 in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
 is older than 0.2.0.
 

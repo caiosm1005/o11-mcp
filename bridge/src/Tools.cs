@@ -111,18 +111,21 @@ internal static class Tools
             a => Studio.OpenModule(Text(a, "host"), Required(a, "module"), Text(a, "version")),
             ReadOnly: false),
         new("closeModule",
-            "Closes a module's tab in Service Studio, as the tab's Close does. Use it only when Service Studio's own server has no closeModule, and only for " +
-            "a module you opened (openModule, createModule, cloneModule) or one the user asks to close. It asks nobody: where Service Studio's Close would ask, " +
-            "it refuses instead, saying why: an edit session or unmerged changes of Service Studio's own server on the module, a dialog or held prompt in its " +
-            "tab, a server operation (a publish) running on it, or unsaved changes (merged ones included; a module never published is all unsaved). " +
-            "discardChanges closes it anyway and drops those changes for good: pass it only when the user says to. A window's last module tab closes " +
-            "like any other; the window stays, on its start page. It waits while another tab is being opened and changes one tab at a time, " +
-            "since a close and an open at once have crashed Service Studio; after about 30 s it refuses: call it again later. " +
-            "Returns the tab closed and whether changes were discarded.",
+            "Closes a module's tab in Service Studio, as the tab's Close does, asking nobody. Use it when Service Studio's own server has no closeModule, " +
+            "or with force to close without the developer being asked whether to save (Service Studio's own closeModule always asks), and only for a " +
+            "module you opened (openModule, createModule, cloneModule) or one the user asks to close. Where Service Studio's Close would ask, it refuses " +
+            "instead, saying why: an edit session or unmerged changes of Service Studio's own server on the module, a dialog or held prompt in its tab, a " +
+            "server operation (a publish) running on it, or unsaved changes (merged ones included; a module never published is all unsaved). force closes " +
+            "it anyway as the save question's Don't Save does: the unsaved changes are dropped for good. Pass it only when the user says to drop them; it " +
+            "answers only the save question, so the other refusals stay. A window's last module tab closes like any other; the window stays, on its start " +
+            "page. It waits while another tab is being opened and changes one tab at a time, since a close and an open at once have crashed Service " +
+            "Studio; after about 30 s it refuses: call it again later. Returns the tab closed and whether changes were discarded.",
             [Host,
                 new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
-                new("discardChanges", "boolean", "Close even with unsaved changes, which are lost (a module never published is lost whole). Only when the user says to drop them.")],
-            a => Studio.CloseModule(Text(a, "host"), Required(a, "module"), Flag(a, "discardChanges")),
+                new("force", "boolean", "Close without asking about unsaved changes, as Don't Save does: they're lost (a module never published is lost whole). " +
+                    "Only when the user says to drop them."),
+                new("discardChanges", "boolean", "The older name for force.")],
+            a => Studio.CloseModule(Text(a, "host"), Required(a, "module"), Flag(a, "force") || Flag(a, "discardChanges")),
             ReadOnly: false),
         new("closeDialog",
             "Closes a dialog that blocks a module's tab (Service Studio's own server answers \"busy\" while one is open), as its close button does: the " +
@@ -136,6 +139,33 @@ internal static class Tools
                 new("module", "string", "The module whose tab has the dialog: " + OpenModuleForms + " Name it, the title, or both."),
                 new("title", "string", "The dialog's title, as status lists it under Tabs or Windows: only dialogs with this title close.")],
             a => Studio.CloseDialog(Text(a, "host"), Text(a, "module"), Text(a, "title")),
+            ReadOnly: false),
+        new("compareModule",
+            "Compares a module open in Service Studio with a version of it on the server (the published one by default), as Compare and Merge does but " +
+            "with no window, and changes nothing: three ways, against the version the tab and the server have in common, which Service Studio finds itself. " +
+            "Lists each element (action, entity, screen…) that differs: its kind, name, key and path, where it changed (in the tab, on the server, in " +
+            "both), whether it conflicts, and what mergeModule would do with it by default (Service Studio's automatic resolution). It works on a tab with " +
+            "unsaved changes, merged ones included. Use it when omlPublish refuses a concurrent publication, or to see what someone else published. " +
+            "Service Studio shows its progress window while it downloads and compares; a large module can take longer than one call: it then answers " +
+            "\"running\", and calling again with the same arguments gives the result.",
+            [Host,
+                new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
+                new("version", "string", "The server version: \"published\" (the default), \"latest\" (the newest upload), or a version number from getModuleVersions."),
+                Limit],
+            a => Studio.CompareModule(Text(a, "host"), Required(a, "module"), Text(a, "version"), Number(a, "limit"))),
+        new("mergeModule",
+            "Merges a version of a module on the server (the published one by default) into the module open in Service Studio, as Compare and Merge does " +
+            "but with no window: three ways, with Service Studio's automatic resolution (the tab's own changes and the server's both kept), and take's " +
+            "choices over it. It refuses, changing nothing, while a conflict has no side: compareModule lists them, take picks one, or the user merges in " +
+            "Service Studio. The merge is one undoable step, unsaved, and the tab is then based on that version as well, so the next publish (omlPublish) no " +
+            "longer refuses a concurrent publication. It refuses while Service Studio's own server has an edit session or unmerged changes on the module. " +
+            "Merge only when the user asks; publishing stays theirs to ask for. Like compareModule, a long one answers \"running\": call again with the same arguments.",
+            [Host,
+                new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
+                new("version", "string", "The server version: \"published\" (the default), \"latest\" (the newest upload), or a version number from getModuleVersions."),
+                new("take", "string", "Sides to take over the automatic resolution, ;-separated: \"key-or-path=local\" keeps the tab's, \"=foreign\" takes the server's, " +
+                    "\"=both\" merges both where Service Studio can. Keys and paths as compareModule lists them.")],
+            a => Studio.MergeModule(Text(a, "host"), Required(a, "module"), Text(a, "version"), Text(a, "take")),
             ReadOnly: false),
         new("addDependency",
             "Adds a dependency on another module's public element (an action, entity, structure, block…) to a module open in Service Studio, " +

@@ -92,15 +92,15 @@ check "initialize echoes a supported protocol" '"2025-06-18"' "$(printf '%s' "$o
 check "initialize names the server" yes "$(printf '%s' "$out" | grep -q '"name":"servicestudio-bridge"' && echo yes || echo no)"
 
 out=$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
-check "tools/list has 23 tools" 23 "$(printf '%s' "$out" | grep -o '"inputSchema"' | wc -l | tr -d ' ')"
-for t in status listApplications listModules getModuleVersions getConsumers getElementConsumers searchPublicElements getApplicationDependencies listReferenceable downloadModule openModule closeModule closeDialog addDependency uploadModules layoutFlows createApplication updateApplication createModule cloneModule moveModule convertModule setReferenceTenantIdentifier; do
+check "tools/list has 25 tools" 25 "$(printf '%s' "$out" | grep -o '"inputSchema"' | wc -l | tr -d ' ')"
+for t in status listApplications listModules getModuleVersions getConsumers getElementConsumers searchPublicElements getApplicationDependencies listReferenceable downloadModule openModule closeModule closeDialog compareModule mergeModule addDependency uploadModules layoutFlows createApplication updateApplication createModule cloneModule moveModule convertModule setReferenceTenantIdentifier; do
   check "tool $t listed" yes "$(printf '%s' "$out" | grep -q "\"name\":\"$t\"" && echo yes || echo no)"
 done
 # downloadModule writes a file; openModule, closeModule, closeDialog, addDependency, layoutFlows, createModule, cloneModule and convertModule change
 # what's open in Service Studio, as does setReferenceTenantIdentifier; uploadModules adds versions on the server; createApplication,
 # updateApplication and moveModule change applications.
-check "fourteen tools aren't read-only" 14 "$(printf '%s' "$out" | grep -o '"readOnlyHint":false' | wc -l | tr -d ' ')"
-check "open-module tools take a tabId, key or name" 9 "$(printf '%s' "$out" | grep -o "tabId, key or name" | wc -l | tr -d ' ')"
+check "fifteen tools aren't read-only" 15 "$(printf '%s' "$out" | grep -o '"readOnlyHint":false' | wc -l | tr -d ' ')"
+check "open-module tools take a tabId, key or name" 11 "$(printf '%s' "$out" | grep -o "tabId, key or name" | wc -l | tr -d ' ')"
 
 out=$(rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}')
 check "status succeeds outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":false' && echo yes || echo no)"
@@ -110,7 +110,7 @@ current=$(sed -n 's/^\*\*Current version: \([0-9.]*\)\.\*\*.*/\1/p' "$repo/../se
 [ -n "$current" ] || current="(no **Current version: x.y.z.** line in BRIDGE.md)"
 check "status reports BRIDGE.md's current version" "$current" "$(printf '%s' "$out" | grep -o 'Bridge\\":\\"[0-9.]*' | sed 's/.*"//')"
 check "status shows the configured port" yes "$(printf '%s' "$out" | grep -q "Port\\\\\":$port" && echo yes || echo no)"
-check "status reports capabilities" yes "$(printf '%s' "$out" | grep -q 'Capabilities' && printf '%s' "$out" | grep -q 'AddDependency' && printf '%s' "$out" | grep -q 'DialogWatch' && printf '%s' "$out" | grep -q 'AnsweredPrompts' && printf '%s' "$out" | grep -q '"Upload' && printf '%s' "$out" | grep -q 'ConvertModule' && printf '%s' "$out" | grep -q 'CloseModule' && printf '%s' "$out" | grep -q 'CloseDialog' && echo yes || echo no)"
+check "status reports capabilities" yes "$(printf '%s' "$out" | grep -q 'Capabilities' && printf '%s' "$out" | grep -q 'AddDependency' && printf '%s' "$out" | grep -q 'DialogWatch' && printf '%s' "$out" | grep -q 'AnsweredPrompts' && printf '%s' "$out" | grep -q '"Upload' && printf '%s' "$out" | grep -q 'ConvertModule' && printf '%s' "$out" | grep -q 'CloseModule' && printf '%s' "$out" | grep -q 'CloseDialog' && printf '%s' "$out" | grep -q 'CompareAndMerge' && echo yes || echo no)"
 
 out=$(rpc '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"listModules","arguments":{}}}')
 check "listModules fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
@@ -124,11 +124,26 @@ check "closeModule needs the module" yes "$(printf '%s' "$out" | grep -q 'module
 out=$(rpc '{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"closeModule","arguments":{"module":"X","discardChanges":true}}}')
 check "closeModule fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
 
+out=$(rpc '{"jsonrpc":"2.0","id":74,"method":"tools/list"}')
+check "closeModule offers force" yes "$(printf '%s' "$out" | grep -q '"force"' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":75,"method":"tools/call","params":{"name":"closeModule","arguments":{"module":"X","force":true}}}')
+check "closeModule with force fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
+
 out=$(rpc '{"jsonrpc":"2.0","id":69,"method":"tools/call","params":{"name":"closeDialog","arguments":{}}}')
 check "closeDialog needs a module or a title" yes "$(printf '%s' "$out" | grep -q 'Name the module whose tab has the dialog' && echo yes || echo no)"
 
 out=$(rpc '{"jsonrpc":"2.0","id":70,"method":"tools/call","params":{"name":"closeDialog","arguments":{"title":"Connection time out"}}}')
 check "closeDialog fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"compareModule","arguments":{}}}')
+check "compareModule needs the module" yes "$(printf '%s' "$out" | grep -q 'module is required' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":72,"method":"tools/call","params":{"name":"mergeModule","arguments":{"module":"X","take":"SomeAction=mine"}}}')
+check "mergeModule refuses a side it doesn't know" yes "$(printf '%s' "$out" | grep -q 'take' && printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":73,"method":"tools/call","params":{"name":"mergeModule","arguments":{"module":"X","take":"/Actions/A=foreign"}}}')
+check "mergeModule fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
 
 out=$(rpc '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"addDependency","arguments":{"module":"X"}}}')
 check "addDependency needs the element" yes "$(printf '%s' "$out" | grep -q 'element is required' && echo yes || echo no)"

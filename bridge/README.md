@@ -34,8 +34,10 @@ or a session secret.
 | `listReferenceable` | The producers a module can reference, with signature hashes |
 | `downloadModule` | A module's OML file, published, latest or any version number, and its path |
 | `openModule` | Opens a module in a new Service Studio tab, as *Open from environment* does (no file written) |
-| `closeModule` | Closes a module's tab in Service Studio, as the tab's *Close* does; refuses unsaved changes unless told to discard them |
+| `closeModule` | Closes a module's tab in Service Studio, as the tab's *Close* does, asking nobody; refuses unsaved changes unless `force` (*Don't Save*) |
 | `closeDialog` | Closes a dialog that blocks a module's tab, as its close button does: only Service Studio messages whose close answer commits nothing |
+| `compareModule` | Compares an open module with a server version three ways, as Compare and Merge does with no window: what differs, where, conflicts |
+| `mergeModule` | Merges a server version into an open module three ways (automatic resolution, per-element sides), as one undoable step, unsaved |
 | `addDependency` | Adds a dependency on another module's public element to a module open in Service Studio (unsaved) |
 | `layoutFlows` | Lays out a module's logic flows on Service Studio's grid, notes wrapped and placed (one unsaved, undoable step) |
 | `uploadModules` | Uploads open modules to the environment as new versions without publishing them, as Service Studio's *Upload* does |
@@ -68,14 +70,16 @@ Service Studio is signed in to several at once, the tools ask for a `host` inste
   `createApplication`, `updateApplication` and `moveModule` change applications on the server:
   agents call them only when you ask.
 - **No deletes.** Service Studio's services can also delete modules and applications; the bridge
-  exposes none of that. `closeModule` refuses a module with unsaved changes; with
-  `discardChanges`, which agents pass only when you say to, it drops them (and a module never
+  exposes none of that. `closeModule` refuses a module with unsaved changes; with `force`, which
+  agents pass only when you say to, it drops them as *Don't Save* does (and a module never
   published with them). `moveModule` refuses to move an application's last module, which would
   delete the application.
 - **Answers nothing that goes ahead.** `closeDialog` closes a Service Studio message only when
   its close button's answer, read from Service Studio's own catalogue, commits nothing (OK on an
   error or notice, a question's Cancel); it leaves every other dialog for you, and agents close
   only dialogs their own calls raised.
+- **Merges nothing unasked.** `mergeModule` changes only the open module, as one undoable step,
+  unsaved, and refuses while a conflict has no side; agents call it only when you ask.
 - **Your access, nothing more.** It acts as the user Service Studio is signed in as, so it can
   do only what that user can.
 - **Local and authenticated.** It listens on 127.0.0.1 only. It requires a bearer token kept in

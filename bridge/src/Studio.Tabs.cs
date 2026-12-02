@@ -96,10 +96,11 @@ internal static partial class Studio
     /// Closes the tab of a module open in Service Studio. It refuses, asking nobody, when Service
     /// Studio's own server has an edit session or unmerged changes on the module, when the tab is busy
     /// (a dialog, or a prompt held until the tab is in front), when a server operation such as a
-    /// publish is running on it, and, unless discardChanges, when the module has unsaved changes.
+    /// publish is running on it, and, unless force, when the module has unsaved changes: force closes
+    /// it as the save question's Don't Save does, dropping them.
     /// A window's last module tab closes like any other: the window stays, on its start page.
     /// </summary>
-    public static object CloseModule(string? host, string module, bool discardChanges)
+    public static object CloseModule(string? host, string module, bool force)
     {
         var (connection, tab, name) = ResolveOpenModule(host, module);
         if (tab == null)
@@ -164,20 +165,20 @@ internal static partial class Studio
             // Service Studio's close would ask whether to save each modified module in the tab.
             var modified = Reflect.Enumerate(api.OpenedESpaces.GetValue(tab)).Where(e => api.Modified.GetValue(e) is true).ToList();
             neverPublished = modified.Any(e => api.IsNew.GetValue(e) is true);
-            if (modified.Count > 0 && !discardChanges)
+            if (modified.Count > 0 && !force)
             {
                 // A publish saves a module opened from a local file to that file first, and marks one opened
                 // from the environment as saved once uploaded; an upload does only the second.
                 var file = api.SavePath.GetValue(eSpace) as string;
                 refusal = neverPublished
                     ? $"{module} has never been published, so it exists only in this tab: closing it loses the whole module. Publish it (omlPublish) when the "
-                        + "user asks, or, only when the user says to drop it, call closeModule again with discardChanges: true."
+                        + "user asks, or, only when the user says to drop it, call closeModule again with force: true (Don't Save)."
                     : string.IsNullOrEmpty(file)
                         ? $"{module} has unsaved changes (merged ones included): closing loses them. Publish them (omlPublish) or upload them (uploadModules) "
-                            + "when the user asks, or, only when the user says to drop them, call closeModule again with discardChanges: true."
+                            + "when the user asks, or, only when the user says to drop them, call closeModule again with force: true (Don't Save)."
                         : $"{module} has unsaved changes (merged ones included): closing loses them. It has a local file ({file}), which an upload "
                             + "doesn't save: publish them (omlPublish), which saves the file first, when the user asks, or ask the user to save it; "
-                            + "only when the user says to drop them, call closeModule again with discardChanges: true.";
+                            + "only when the user says to drop them, call closeModule again with force: true (Don't Save).";
                 return;
             }
 

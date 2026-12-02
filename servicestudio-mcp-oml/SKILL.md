@@ -159,7 +159,8 @@ environment Service Studio is signed in to, so it also reaches modules that aren
 `listApplications`, `listModules`, `getModuleVersions`, `downloadModule` (any version's OML
 file), `getConsumers`, `getElementConsumers`, `searchPublicElements`, `listReferenceable` and
 `getApplicationDependencies`. It also opens and closes modules (`openModule`, `closeModule`), closes a message that blocks a
-module's tab (`closeDialog`), adds dependencies to an open
+module's tab (`closeDialog`), compares an open module with a server version and merges it in, three ways
+(`compareModule`, `mergeModule`: the fix when `omlPublish` refuses a concurrent publication), adds dependencies to an open
 module (`addDependency`), lays out a module's flows (`layoutFlows`), creates, clones, moves or converts
 modules (`createModule`, `cloneModule`, `moveModule`, `convertModule`), and sets Show Tenant Identifier on a reference
 (`setReferenceTenantIdentifier`), without saving or publishing; it uploads
@@ -177,6 +178,8 @@ It takes no session token.
   then open it with the bridge's `openModule` (§ 0.1's rules on which modules to open apply).
   No `closeModule` either? Close what you opened with the bridge's `closeModule` (§ 0.1's rules
   on which modules to close apply).
+- **The user said to close without saving?** Use the bridge's `closeModule` with `force: true`, even
+  where Studio has its own: it closes as Don't Save does, without Studio asking the developer.
 - **A change needs another module's element?** Add the dependency with the bridge's
   `addDependency` before `startOmlEditSession` (§ 2.1): a session already open doesn't see it.
 - **An official gap is an offer, not a dead end.** When the user asks for something Service
