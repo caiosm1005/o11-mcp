@@ -720,7 +720,35 @@ namespace ServiceStudioBridge.Layout
                         t[1] = Energy(t, hs); t[0] = t[1];
                         return t;
                     }
-                    var closing = Closing();
+                    // A ring with a shortcut: For Each → an If whose one branch goes through
+                    // a single node to the node its other branch goes to straight, which
+                    // goes back to the For Each, and nothing else in the loop. It is the
+                    // flat diamond of a ring of three, whatever the search finds cheapest:
+                    // the If half a row above the For Each's row in the next column, the
+                    // single node on the For Each's row a column further right, and the node
+                    // they rejoin at half a row below it, under the If, the shortcut
+                    // running straight down between them. Null when the loop isn't one, or
+                    // a connector would come within half a cell of a node.
+                    int[] Shortcut() {
+                        if (!isLoop[F] || m != 4 || members.Any(x => x != F && (isLoop[x] || isSwitch[x]))) return null;
+                        var at = body[F];
+                        if (!members.Contains(at) || outs[at].Count != 2 || preds[at].Count != 1) return null;
+                        foreach (var mid in outs[at]) {
+                            var meet = outs[at].First(v => v != mid);
+                            if (meet == mid || !members.Contains(mid) || !members.Contains(meet) || preds[mid].Count != 1 || outs[mid].Count != 1 || outs[mid][0] != meet
+                                || preds[meet].Count != 2 || outs[meet].Count != 1 || outs[meet][0] != F) continue;
+                            var t = new int[2 + 2 * m];
+                            void Put(int node, int cx, int cy) { var i = seq.IndexOf(node); t[2 + i] = cx; t[2 + m + i] = cy; }
+                            Put(at, 1, -1); Put(mid, 2, 0); Put(meet, 1, 1);
+                            var hs = seq.Select((x, i) => 2 * t[2 + m + i]).ToArray();
+                            foreach (var e in E) for (var o = 0; o < m; o++)
+                                if (o != e[0] && o != e[1] && Near(t[2 + e[0]], hs[e[0]], t[2 + e[1]], hs[e[1]], t[2 + o], hs[o])) return null;
+                            t[1] = Energy(t, hs); t[0] = t[1];
+                            return t;
+                        }
+                        return null;
+                    }
+                    var closing = Closing() ?? Shortcut();
                     if (closing != null) best = closing;
                     // A For Each keeps the cheapest arrangement when it can be centred on its
                     // loop (below), or needs no moving up for that, and, in a loop with a For
@@ -979,15 +1007,20 @@ namespace ServiceStudioBridge.Layout
                     // own row when it is the only one. One branch that ends separately goes
                     // aside instead, to the right on the Switch's own row, as at an If,
                     // when another branch goes on: the shortest, on a tie the last, and
-                    // only when it is no longer than the longest branch that goes on.
-                    var spine = -1; var aside = -1; var fan = new int[0].ToList();
+                    // only when it is no longer than the longest branch that goes on,
+                    // counted to the flow's end (past the join, when the branches rejoin).
+                    // One longer than that branch's own nodes (before the join) goes aside
+                    // only when it runs along the Switch's row, under the If's condition
+                    // for that (below); otherwise it stays last in the fan.
+                    var spine = -1; var aside = -1; var along = false; var fan = new int[0].ToList();
                     if (isLoop[u]) spine = ready.Where(v => v != body[u]).DefaultIfEmpty(-1).Last();
                     else if (loopPivot == u) spine = ready.Contains(loopNext) ? loopNext : -1;
                     else if (isSwitch[u]) {
                         var exits = ready.Where(v => Chain(u, v).Length > 0).ToList();
                         var going = ready.Where(v => !exits.Contains(v) && preds[v].Count == 1).ToList();
-                        var longest = going.Select(v => Own(u, v)).DefaultIfEmpty(0).Max();
+                        var longest = going.Select(v => { var m = new bool[N]; Collect(v, m); return order.Count(i => m[i]); }).DefaultIfEmpty(0).Max();
                         aside = exits.Where(v => Chain(u, v).Length <= longest).OrderBy(v => Chain(u, v).Length).ThenBy(v => -outs[u].IndexOf(v)).DefaultIfEmpty(-1).First();
+                        along = aside >= 0 && Chain(u, aside).Length > going.Select(v => Own(u, v)).DefaultIfEmpty(0).Max();
                         var lead = going.Where(v => Shared(u, v) > 0).ToList();
                         if (lead.Count == 0) lead = going.OrderBy(v => -Own(u, v)).ThenBy(v => outs[u].IndexOf(v)).Take(1).ToList();
                         fan = lead.Concat(going.Where(v => !lead.Contains(v))).Concat(exits.Where(v => v != aside)).ToList();
@@ -1165,6 +1198,7 @@ namespace ServiceStudioBridge.Layout
                     // free). A ready join goes after them, by its own rule.
                     if (isSwitch[u]) {
                         var keep = reach; var widest = c;
+                        if (along && !placed[aside] && (pending || !Fits(Chain(u, aside), c + 1, r))) { fan.Add(aside); aside = -1; }
                         if (aside >= 0 && !placed[aside]) {
                             var chain = Chain(u, aside);
                             reach = c + 1;

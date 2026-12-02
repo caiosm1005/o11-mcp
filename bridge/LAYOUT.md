@@ -124,7 +124,14 @@ So that a result can be explained, not reproduced by hand:
   the Switch's own row, as at an If, running along that row when it is a
   chain of several nodes — the shortest such branch (on a tie, the last),
   only when another branch goes on and only when it is no longer than the
-  longest branch that does. In a Switch with four cases that rejoin and
+  longest branch that does, counted to the flow's end (past the join, when
+  the branches rejoin). One longer than that branch's own nodes before
+  the join goes aside only when it can run along the Switch's row — the
+  cells free, no connector beside them, and nothing placed to the right
+  still leading to a node not placed yet, as at an If — and otherwise
+  stays last in the fan. So in `Switch → (1, 2, 3: Assign → join;
+  Otherwise: Log → End)`, `Log → End` runs along the Switch's row and the
+  three Assigns sit level below it. In a Switch with four cases that rejoin and
   `Otherwise → Raise Exception`, the `Raise Exception` sits beside the
   Switch and the four cases sit level below it, rejoining at the node
   under the first. A branch that goes straight from the Switch
@@ -266,6 +273,19 @@ So that a result can be explained, not reproduced by hand:
     a row below, and `False` straight back along the row. With an Assign
     on each branch, the `False` Assign sits between the For Each and the
     If, and the `True` one below it;
+  - a **ring with a shortcut** — For Each → an If whose one branch goes
+    through a single node to the node its other branch goes to straight,
+    which goes back to the For Each, and nothing else in the loop — is the
+    flat diamond of a ring of three, whatever the search finds cheapest:
+    the If half a row above the For Each's row in the next column, the
+    single node on the For Each's row a column further right, and the node
+    they rejoin half a row below it, under the If, the shortcut running
+    straight down between them. Not when a connector would come within
+    half a cell of a node. So For Each → `Found?` (True: Assign →
+    `Deactivate`; False: `Deactivate`) → back is a rhombus with the Assign
+    level with the For Each. The search alone puts the Assign beside the
+    If on its row and `Deactivate` a row below them: a connector leaving
+    an If diagonally costs extra;
   - the **`Cycle` connector leaves upwards or sideways**: going down costs
     extra, so it does only when that is clearly better. A loop of
     For Each → Aggregate → If (True back to the For Each) has the Aggregate
@@ -728,6 +748,24 @@ came out the same and in the same order, and a second run changes nothing.
   `merge` kept as written, a `begin` block left whole; and the 18 complete statements in a team's
   SQL guidelines, written to the same layout: all came out unchanged but the one written
   deliberately wrong. Not dry-run against a live module.
+- **A Switch's ending branch measured to the flow's end** (2026-12-02, against 0.22.1): on 3,600
+  random flows with Switches of two to five branches (rejoining work, detours to the join, plain
+  chains and work that ends; 1,500 with loops, 1,500 without, 600 with notes), 135 changed: 65
+  better on the score and 19 worse. Connectors through a node stayed at 942; crossings went from
+  6,304 to 6,272, height and connector length fell. The worse ones are a nested Switch whose
+  chain runs along its row, which is the outer Switch's fan row, and pushes the outer fan's next
+  branch right: narrower and shorter but a crossing more, as an If's side chain in a fan already
+  does. Without the condition on running along the row, a chain aside drew a later connector
+  through its end. The hand-drawn fixtures and flows without a Switch came out unchanged, and
+  second runs moved nothing. Not dry-run against a live module.
+- **A ring with a shortcut** (2026-12-02, against 0.22.1): the ring is rare in random flows (9
+  of 21,832 flows with loops). The two whose For Each stands on its own became the diamond, the
+  same score, no crossing or connector through a node more; the other seven are inner loops,
+  which keep their shape (a For Each inside a loop is arranged as part of the outer loop's
+  search). Hand-drawn: the ring with its branches either way round, two in a row and with a note
+  on the If became diamonds; with a node between the join and the For Each it is unchanged.
+  Every other flow came out unchanged, and second runs moved nothing. Not dry-run against a
+  live module.
 - **A multi-line `/* */` comment keeps its own line breaks and spaces**: moved to another
   indentation, its continuation lines don't move with it.
 - **Long connectors can still pass through nodes.** A connector running
