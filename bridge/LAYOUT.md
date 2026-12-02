@@ -451,6 +451,10 @@ So that a result can be explained, not reproduced by hand:
 
 ## Expressions
 
+Only where the Model API has an expression tree to check an expression by (newer than Service
+Studio 11.55.99's): elsewhere expressions are left as written, the result's `Expressions` says so,
+and the flows and SQL statements are laid out as usual.
+
 Every expression of a flow's action — an If's condition, an Assign's values, an argument, a SQL
 node's Max Records, a variable's default — is laid out the way C# or JavaScript code would be,
 changing only the whitespace between its tokens:

@@ -22,10 +22,16 @@ internal static partial class Studio
         public required PropertyInfo True, False, Cycle, Next, Conditions, Otherwise;
         public required PropertyInfo NodeConnectors, NoteConnectors, ConnectorTarget;
         public required MethodInfo Execute;                // Command.Execute(PresenterContext, string, Action)
-        public required MethodInfo Expressions;            // IObjectSignature.GetAllDescendantsOfType<IExpression>()
-        public required PropertyInfo ExpressionText, ExpressionRoot, NodeChildren, Statement;
-        public required Type SqlNode, Snippet, Identifier, FunctionCall;
-        public required PropertyInfo Binding, Function;
+        public required PropertyInfo Statement;
+        public required Type SqlNode;
+
+        // The expression tree an expression is checked by before it's formatted: newer Model APIs only.
+        // Null with ExpressionsMissing saying why when this Service Studio's Model API lacks it.
+        public MethodInfo? Expressions;                    // IObjectSignature.GetAllDescendantsOfType<IExpression>()
+        public PropertyInfo? ExpressionText, ExpressionRoot, NodeChildren;
+        public Type? Snippet, Identifier, FunctionCall;
+        public PropertyInfo? Binding, Function;
+        public string? ExpressionsMissing;
     }
 
     private static FlowMembers? flowMembers;
@@ -53,12 +59,9 @@ internal static partial class Studio
         var forEach = ModelType("OutSystems.Model.Logic.Nodes.IForEachNode");
         var switchNode = ModelType("OutSystems.Model.Logic.Nodes.ISwitchNode");
         var command = Reflect.FindType("ServiceStudio.Commands.Command", "ServiceStudio.Framework");
-        var expression = ModelType("OutSystems.Model.Expressions.IExpression");
         var sqlNode = ModelType("OutSystems.Model.Logic.Nodes.ISQLNode");
-        var identifier = ModelType("OutSystems.Model.Expressions.Nodes.IIdentifier");
-        var functionCall = ModelType("OutSystems.Model.Expressions.Nodes.IFunctionCall");
 
-        return flowMembers = new FlowMembers
+        var members = new FlowMembers
         {
             ESpace = espace,
             Action = action,
@@ -92,19 +95,35 @@ internal static partial class Studio
             ConnectorTarget = Property(ModelType("OutSystems.Model.Logic.IActionConnector"), "Target"),
             Execute = command.GetMethods(BindingFlags.Public | BindingFlags.Static)
                 .Single(m => m.Name == "Execute" && m.GetParameters() is { Length: 3 } p && p[1].ParameterType == typeof(string) && p[2].ParameterType == typeof(System.Action)),
-            Expressions = (signature.GetMethod("GetAllDescendantsOfType") ?? throw new BridgeException("IObjectSignature.GetAllDescendantsOfType is missing"))
-                .MakeGenericMethod(expression),
-            ExpressionText = Property(expression, "Text"),
-            ExpressionRoot = Property(expression, "Root"),
-            NodeChildren = Property(ModelType("OutSystems.Model.Expressions.Nodes.IExpressionNode"), "Children"),
             Statement = Property(sqlNode, "Statement"),
             SqlNode = sqlNode,
-            Snippet = ModelType("OutSystems.Model.Expressions.Nodes.IExpressionSnippet"),
-            Identifier = identifier,
-            FunctionCall = functionCall,
-            Binding = Property(identifier, "Binding"),
-            Function = Property(functionCall, "Function"),
         };
+
+        // Older Model APIs (Service Studio 11.55.99's, for one) have no expression tree to check an
+        // expression by: layoutFlows then leaves expressions as written, and still formats SQL.
+        try
+        {
+            var expression = ModelType("OutSystems.Model.Expressions.IExpression");
+            var identifier = ModelType("OutSystems.Model.Expressions.Nodes.IIdentifier");
+            var functionCall = ModelType("OutSystems.Model.Expressions.Nodes.IFunctionCall");
+            members.Expressions = (signature.GetMethod("GetAllDescendantsOfType") ?? throw new BridgeException("IObjectSignature.GetAllDescendantsOfType is missing"))
+                .MakeGenericMethod(expression);
+            members.ExpressionText = Property(expression, "Text");
+            members.ExpressionRoot = Property(expression, "Root");
+            members.NodeChildren = Property(ModelType("OutSystems.Model.Expressions.Nodes.IExpressionNode"), "Children");
+            members.Snippet = ModelType("OutSystems.Model.Expressions.Nodes.IExpressionSnippet");
+            members.Identifier = identifier;
+            members.FunctionCall = functionCall;
+            members.Binding = Property(identifier, "Binding");
+            members.Function = Property(functionCall, "Function");
+        }
+        catch (BridgeException ex)
+        {
+            members.Expressions = null;
+            members.ExpressionsMissing = $"this Service Studio's Model API has no expression tree for the bridge to check an expression by ({ex.Message})";
+        }
+
+        return flowMembers = members;
     }
 
     /// <summary>
@@ -178,7 +197,7 @@ internal static partial class Studio
 
                     foreach (var (code, text) in formatted)
                     {
-                        (code.Sql ? m.Statement : m.ExpressionText).SetValue(code.Owner, text);
+                        (code.Sql ? m.Statement : m.ExpressionText!).SetValue(code.Owner, text);
                     }
                 };
                 m.Execute.Invoke(null, [Reflect.Call(tab, "GetPresenterContext"), "Layout Flows", write]);
@@ -200,6 +219,7 @@ internal static partial class Studio
             Formatted = formatted.GroupBy(f => f.Code.Path).Select(g => g.Key + ": " + Counted(g.Count(f => !f.Code.Sql), "expression") + (g.Any(f => f.Code.Sql) ? ", " + Counted(g.Count(f => f.Code.Sql), "SQL statement") : ""))
                 .Take(200).ToList(),
             Note = !dryRun && touched ? "Unsaved in Service Studio, as one undoable step (Layout Flows)." : null,
+            Expressions = m.ExpressionsMissing == null ? null : $"Left as written: {m.ExpressionsMissing}. Flows and SQL statements are laid out as usual.",
             Warning = warning,
         });
     }
@@ -215,10 +235,10 @@ internal static partial class Studio
     /// </summary>
     private static bool Sound(FlowMembers m, object? node, int depth = 0)
     {
-        if (node == null || depth > 200 || m.Snippet.IsInstanceOfType(node)) return false;
-        if (m.Identifier.IsInstanceOfType(node) && m.Binding.GetValue(node) == null) return false;
-        if (m.FunctionCall.IsInstanceOfType(node) && m.Function.GetValue(node) == null) return false;
-        return Reflect.Enumerate(m.NodeChildren.GetValue(node)).All(c => Sound(m, c, depth + 1));
+        if (node == null || depth > 200 || m.Snippet!.IsInstanceOfType(node)) return false;
+        if (m.Identifier!.IsInstanceOfType(node) && m.Binding!.GetValue(node) == null) return false;
+        if (m.FunctionCall!.IsInstanceOfType(node) && m.Function!.GetValue(node) == null) return false;
+        return Reflect.Enumerate(m.NodeChildren!.GetValue(node)).All(c => Sound(m, c, depth + 1));
     }
 
     /// <summary>
@@ -230,9 +250,9 @@ internal static partial class Studio
         foreach (var action in Reflect.Enumerate(m.Actions.Invoke(eSpace, null)))
         {
             var flow = new Flow { Path = PathOf(m, action) };
-            foreach (var expression in Reflect.Enumerate(m.Expressions.Invoke(action, null)))
+            foreach (var expression in m.Expressions == null ? [] : Reflect.Enumerate(m.Expressions.Invoke(action, null)))
             {
-                if (m.ExpressionText.GetValue(expression) is string text && text.Trim().Length > 0 && Sound(m, m.ExpressionRoot.GetValue(expression)))
+                if (m.ExpressionText!.GetValue(expression) is string text && text.Trim().Length > 0 && Sound(m, m.ExpressionRoot!.GetValue(expression)))
                 {
                     texts.Add(new CodeText(expression, flow.Path, text, false));
                 }

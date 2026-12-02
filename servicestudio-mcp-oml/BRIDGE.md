@@ -264,7 +264,10 @@ How the bridge fits with SKILL.md:
   `endOmlEditSession`): it refuses while a session is open, because that session's next merge
   would put the old positions back. It also formats every expression and SQL statement of the
   flows it lays out (the whitespace only: `and`/`or` ending lines, groups and subqueries on lines
-  of their own; `bridge/LAYOUT.md` § Expressions, § SQL), so don't lay those out by hand. A project
+  of their own; `bridge/LAYOUT.md` § Expressions, § SQL), so don't lay those out by hand. Expressions
+  need a Model API with an expression tree to check them by, which older Service Studio builds
+  (11.55.99) lack: there it leaves expressions as written, says so (`Expressions`), and still lays
+  out the flows and formats SQL; `status` → `Capabilities.LayoutExpressions` tells. A project
   can run it from a hook after every merge.
 - **Uploading without publishing?** `uploadModules` adds a version on the server for each module,
   as Service Studio's Upload does: nothing is compiled or deployed, and the published version stays
@@ -417,7 +420,7 @@ The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startu
 inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
 isn't scripted yet) and the .NET 10 SDK.
 
-**Current version: 0.22.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.22.1.** An installed bridge reports its version in `status` (`Bridge`) and
 in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
 is older than 0.2.0.
 

@@ -449,6 +449,8 @@ internal static partial class Studio
             // addDependency reads the module before and after, so it never reports a dependency it didn't add.
             ReferenceCheck = Check(ReferenceCheckMembers),
             LayoutFlows = Check(() => LayoutMembers()),
+            // Whether layoutFlows formats expressions too, which needs a newer Model API's expression tree.
+            LayoutExpressions = Check(() => { if (LayoutMembers().ExpressionsMissing is { } missing) throw new BridgeException(missing); }),
             // openModule closes the missing-dependencies prompt, and waits name the dialog in their way.
             DialogWatch = Check(DialogMembers),
             // uploadModules runs Service Studio's own Upload command.
