@@ -40,7 +40,7 @@ soon as the official server covers the same thing: see [Rules for agents](#rules
    carry on with what the installed bridge offers, and don't offer again in the same
    conversation. `status` also gives `Capabilities`: whether `openModule`, `closeModule`, `closeDialog`, `compareModule` and `mergeModule` (`CompareAndMerge`), `addDependency`,
    `layoutFlows`, the application tools (`Applications`), `createModule`, `cloneModule`, `moveModule`, `convertModule`,
-   `setReferenceTenantIdentifier` (`ReferenceTenantIdentifier`), `getElementConsumers`'
+   `setReferenceTenantIdentifier` (`ReferenceTenantIdentifier`), `getWarnings` and `hideWarning` (`Warnings`), `getElementConsumers`'
    usage counts and parts (`UsageCount`), the dialog watch (`DialogWatch`) and its watch over the tabs Service Studio's own `openModule`
    opens (`AgentOpenedTabs`) work with this Service Studio build, which updates itself. When one
    isn't `ok`, don't call it: tell the user, and give the official way (ask them to open or close the
@@ -81,6 +81,8 @@ and user).
 | `moveModule` | Moves a module into another application on the server, as the application page's Move does | No way to move a module between applications |
 | `convertModule` | Converts an open module to Service or to a Library, as Module › Convert does, unsaved | No way to change a module's kind |
 | `setReferenceTenantIdentifier` | Sets Show Tenant Identifier on an open module's reference to a multi-tenant entity, unsaved | The Model API only reads it on a reference |
+| `getWarnings` | An open module's TrueChange warnings, each saying whether the developer hid it | `getValidationMessages` returns hidden warnings with nothing saying they're hidden |
+| `hideWarning` | Hides a warning in an open module, or shows it again, as the TrueChange tab's Hide Warning does, unsaved | No way to hide one: a hide made through `applyModelApiCode` doesn't survive `omlMerge` |
 
 Long lists come in pages: results say how many there are in all, and take a `limit`.
 
@@ -123,12 +125,15 @@ Requests that need the bridge, because Service Studio's own server can't answer 
   application": `updateApplication` with `kind: Service`, once its modules are Service modules.
 - "Show the tenant identifier on the referenced entity X", "read every tenant's records of X":
   `setReferenceTenantIdentifier`.
+- Before you report or fix the warnings `getValidationMessages` gives, "which warnings are hidden?":
+  `getWarnings`. "Hide that warning", "it doesn't apply, hide it", "show the hidden warning again":
+  `hideWarning`.
 
 How the bridge fits with SKILL.md:
 
 - **Naming an open module.** Where a bridge tool acts on a module open in Service Studio
   (`closeModule`, `closeDialog`, `compareModule`, `mergeModule`, `addDependency`, `layoutFlows`, `uploadModules`, `cloneModule`'s source, `moveModule`,
-  `convertModule`, `setReferenceTenantIdentifier`), `module` takes what Service Studio's own tools take as
+  `convertModule`, `setReferenceTenantIdentifier`, `getWarnings`, `hideWarning`), `module` takes what Service Studio's own tools take as
   `eSpaceName`: the `tabId` from `listOpenModules`, the module's `key` (with or without dashes) or
   its name. So pass the same value to both servers. A tabId or key names that tab exactly, and it
   also picks the environment when `host` is left out. A name or key that several open tabs match
@@ -413,6 +418,27 @@ How the bridge fits with SKILL.md:
   module), and read it back with `runQuery` `Root { References { Name Entities { Name
   ShowTenantIdentifier } } }`. It refuses an entity that isn't multi-tenant, where Service Studio
   greys the property out, and a hidden stub (add the dependency first).
+- **Hidden warnings.** A developer hides a TrueChange warning (its context menu's Hide Warning) to
+  say it doesn't apply. Service Studio's `getValidationMessages` still returns it, with nothing
+  saying it's hidden: when you report, review or fix warnings, call `getWarnings` on the module
+  and disregard the rows it lists as `Hidden`. Its rows carry `getValidationMessages`' `id`,
+  `ownerKey`, `ownerPath` and `ownerType`: match on `ownerKey` and `id`. Their `message` and
+  `detail` are Service Studio's own wording, which `getValidationMessages` sometimes words a
+  little differently ("…never used in this module." against "…never used."), so don't match on
+  the text. `hidden: "exclude"` lists only the warnings still showing. It reads the module open in Service Studio: with an edit
+  session open, `getValidationMessages` reads the session's working copy, so a warning that
+  exists only there isn't listed until you merge it.
+  Hide a warning (`hideWarning`) only when the user asks, or confirms that it doesn't apply: it's
+  one unsaved, undoable change, and the module keeps it once saved or published. Name it by
+  `ownerKey` and `id`; when one element has several warnings with that id, add `message`, part
+  of either server's wording. A hide made during an edit session stays through later merges of
+  that element (the session's working copy doesn't have it, so `getValidationMessages` there
+  still lists the warning). Service Studio
+  hides warnings only, not errors, and not one about a feature the environment or module kind
+  doesn't allow (`Hideable: false`). A hidden warning stays hidden while the same warning is
+  raised on the same element; a new one, or one on an element that's replaced, shows. The Model
+  API's `IValidationMessage.Hidden` can be set in `applyModelApiCode`, but `omlMerge` copies hidden
+  warnings only onto the elements it creates, so use `hideWarning`.
 - **Comparing with an earlier version**: `getModuleVersions` then `downloadModule` with that
   version number gives you its OML file.
 
@@ -438,7 +464,7 @@ The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startu
 inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
 isn't scripted yet) and the .NET 10 SDK.
 
-**Current version: 0.24.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.25.0.** An installed bridge reports its version in `status` (`Bridge`) and
 in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
 is older than 0.2.0.
 

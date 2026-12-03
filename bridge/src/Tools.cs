@@ -24,7 +24,7 @@ internal static class Tools
     [
         new("status",
             "The bridge and Service Studio versions, each Service Studio window (its module, the environment it's signed in to, host and name, and the user), " +
-            "Capabilities: whether openModule, closeModule, closeDialog, addDependency, layoutFlows, the application and module tools, setReferenceTenantIdentifier and the dialog watch work with this Service Studio build, " +
+            "Capabilities: whether openModule, closeModule, closeDialog, addDependency, layoutFlows, the application and module tools, setReferenceTenantIdentifier, the warning tools (Warnings) and the dialog watch work with this Service Studio build, " +
             "AnsweredPrompts: the reference checks the bridge cancelled and the check's messages it closed after openModule, and the dialogs closeDialog closed, each with what it said, " +
             "Tabs: each module tab, whether it's busy (its queue doesn't run anything within a second, which is what Service Studio's own server means by " +
             "\"Service Studio is busy\") and the dialogs listed for it; busy with none listed means Service Studio is holding a prompt for the tab until it's in front, " +
@@ -276,6 +276,33 @@ internal static class Tools
                 new("entity", "string", "The referenced entity's name.", Required: true),
                 new("value", "boolean", "true to show the tenant identifier, false to hide it.", Required: true)],
             a => Studio.SetReferenceTenantIdentifier(Text(a, "host"), Required(a, "module"), Required(a, "producer"), Required(a, "entity"), RequiredFlag(a, "value")),
+            ReadOnly: false),
+        new("getWarnings",
+            "The TrueChange warnings of a module open in Service Studio, each saying whether the developer hid it (Hide Warning, in the TrueChange tab). " +
+            "Service Studio's own getValidationMessages returns hidden warnings like any other, with nothing saying they're hidden: disregard the ones " +
+            "listed here as Hidden. Each row has getValidationMessages' id, ownerKey, ownerPath and ownerType: match its rows by ownerKey and id (the " +
+            "message and detail are Service Studio's own wording, which getValidationMessages sometimes words a little differently). Each also has " +
+            "Hidden and Hideable (whether Service Studio lets it be hidden). Read from the module open in Service Studio: with an edit session open, " +
+            "getValidationMessages reads the session's working copy instead, so a warning only there isn't listed until it's merged.",
+            [Host,
+                new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
+                new("hidden", "string", "include (the default) lists every warning; exclude leaves out the hidden ones; only lists just those.")],
+            a => Studio.GetWarnings(Text(a, "host"), Required(a, "module"), Text(a, "hidden"))),
+        new("hideWarning",
+            "Hides a TrueChange warning of a module open in Service Studio, or shows a hidden one again (hidden: false), as Hide Warning in the " +
+            "TrueChange tab's context menu does: one unsaved, undoable change; the module keeps it once saved or published. Hide a warning only when " +
+            "the user asks: hiding is how a developer says a warning doesn't apply. Name it by ownerKey and id, as getWarnings or getValidationMessages " +
+            "give them, and by message when that element has several warnings with that id. Service Studio hides warnings only (not errors), and not " +
+            "one about a feature the environment or module kind doesn't allow. A hidden warning stays hidden while the same warning is raised on the same " +
+            "element. Setting the Model API's IValidationMessage.Hidden through applyModelApiCode doesn't reach the open module: omlMerge copies hidden " +
+            "warnings only onto the elements it creates.",
+            [Host,
+                new("module", "string", "The module open in Service Studio: " + OpenModuleForms, Required: true),
+                new("ownerKey", "string", "The key of the element the warning is on: ownerKey, as getWarnings or getValidationMessages give it.", Required: true),
+                new("id", "string", "The warning's id, as getWarnings or getValidationMessages give it.", Required: true),
+                new("message", "string", "Part of the warning's message or detail, when the element has several warnings with this id. getValidationMessages words some a little differently from Service Studio; either matches."),
+                new("hidden", "boolean", "true (the default) hides the warning; false shows it again.")],
+            a => Studio.HideWarning(Text(a, "host"), Required(a, "module"), Required(a, "ownerKey"), Required(a, "id"), Text(a, "message"), OptionalFlag(a, "hidden") ?? true),
             ReadOnly: false),
         new("layoutFlows",
             "Lays out the logic flows of a module open in Service Studio: every node on Service Studio's grid, comment notes wrapped and placed, " +

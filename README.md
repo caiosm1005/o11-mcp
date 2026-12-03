@@ -61,6 +61,7 @@ This fork adds a second MCP server, the **Service Studio MCP Bridge**, for thing
 | Create an application, or change its name, description, colour, icon or kind | — | `createApplication`, `updateApplication` |
 | Create, clone or move a module, or convert one to Service or a Library | — | `createModule`, `cloneModule`, `moveModule`, `convertModule` |
 | Show the tenant identifier on a referenced multi-tenant entity | — (read-only on a reference) | `setReferenceTenantIdentifier` |
+| See which TrueChange warnings the developer hid, and hide or show one | — (`getValidationMessages` doesn't say; a hide through `applyModelApiCode` doesn't survive `omlMerge`) | `getWarnings`, `hideWarning` |
 
 Every result names the environment it came from (host, name and user).
 

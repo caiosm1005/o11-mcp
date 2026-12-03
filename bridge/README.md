@@ -48,6 +48,8 @@ or a session secret.
 | `moveModule` | Moves a module into another application on the server, as the application page's *Move* does |
 | `convertModule` | Converts an open module to Service or a Library, as *Module › Convert* does, unsaved |
 | `setReferenceTenantIdentifier` | Sets *Show Tenant Identifier* on an open module's reference to a multi-tenant entity (unsaved) |
+| `getWarnings` | An open module's TrueChange warnings, each saying whether the developer hid it |
+| `hideWarning` | Hides a warning in an open module, or shows it again, as *Hide Warning* in the TrueChange tab does (unsaved) |
 
 Every result says which environment it came from: host, display name and user.
 
@@ -64,7 +66,7 @@ Service Studio is signed in to several at once, the tools ask for a `host` inste
 ## Safety
 
 - **Never saves or publishes a module.** `openModule`, `addDependency`, `layoutFlows`,
-  `createModule`, `cloneModule`, `convertModule` and `setReferenceTenantIdentifier` change only what's open in
+  `createModule`, `cloneModule`, `convertModule`, `setReferenceTenantIdentifier` and `hideWarning` change only what's open in
   Service Studio, as unsaved edits;
   you save and publish. `uploadModules` adds versions without publishing them, and
   `createApplication`, `updateApplication` and `moveModule` change applications on the server:

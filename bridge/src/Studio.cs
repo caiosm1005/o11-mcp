@@ -475,6 +475,8 @@ internal static partial class Studio
             ConvertModule = Check(() => ConvertModuleMembers()),
             // setReferenceTenantIdentifier sets a property of Service Studio's own model object for a referenced entity.
             ReferenceTenantIdentifier = Check(() => ReferenceEntityMembers()),
+            // getWarnings and hideWarning read TrueChange's messages and run its Hide Warning command.
+            Warnings = Check(() => WarningMembers()),
         };
     }
 

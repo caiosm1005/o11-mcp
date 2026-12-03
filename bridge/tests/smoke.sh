@@ -92,15 +92,15 @@ check "initialize echoes a supported protocol" '"2025-06-18"' "$(printf '%s' "$o
 check "initialize names the server" yes "$(printf '%s' "$out" | grep -q '"name":"servicestudio-bridge"' && echo yes || echo no)"
 
 out=$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
-check "tools/list has 25 tools" 25 "$(printf '%s' "$out" | grep -o '"inputSchema"' | wc -l | tr -d ' ')"
-for t in status listApplications listModules getModuleVersions getConsumers getElementConsumers searchPublicElements getApplicationDependencies listReferenceable downloadModule openModule closeModule closeDialog compareModule mergeModule addDependency uploadModules layoutFlows createApplication updateApplication createModule cloneModule moveModule convertModule setReferenceTenantIdentifier; do
+check "tools/list has 27 tools" 27 "$(printf '%s' "$out" | grep -o '"inputSchema"' | wc -l | tr -d ' ')"
+for t in status listApplications listModules getModuleVersions getConsumers getElementConsumers searchPublicElements getApplicationDependencies listReferenceable downloadModule openModule closeModule closeDialog compareModule mergeModule addDependency uploadModules layoutFlows createApplication updateApplication createModule cloneModule moveModule convertModule setReferenceTenantIdentifier getWarnings hideWarning; do
   check "tool $t listed" yes "$(printf '%s' "$out" | grep -q "\"name\":\"$t\"" && echo yes || echo no)"
 done
 # downloadModule writes a file; openModule, closeModule, closeDialog, addDependency, layoutFlows, createModule, cloneModule and convertModule change
-# what's open in Service Studio, as does setReferenceTenantIdentifier; uploadModules adds versions on the server; createApplication,
-# updateApplication and moveModule change applications.
-check "fifteen tools aren't read-only" 15 "$(printf '%s' "$out" | grep -o '"readOnlyHint":false' | wc -l | tr -d ' ')"
-check "open-module tools take a tabId, key or name" 11 "$(printf '%s' "$out" | grep -o "tabId, key or name" | wc -l | tr -d ' ')"
+# what's open in Service Studio, as do setReferenceTenantIdentifier and hideWarning; uploadModules adds versions on the server;
+# createApplication, updateApplication and moveModule change applications.
+check "sixteen tools aren't read-only" 16 "$(printf '%s' "$out" | grep -o '"readOnlyHint":false' | wc -l | tr -d ' ')"
+check "open-module tools take a tabId, key or name" 13 "$(printf '%s' "$out" | grep -o "tabId, key or name" | wc -l | tr -d ' ')"
 
 out=$(rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}')
 check "status succeeds outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":false' && echo yes || echo no)"
@@ -110,7 +110,7 @@ current=$(sed -n 's/^\*\*Current version: \([0-9.]*\)\.\*\*.*/\1/p' "$repo/../se
 [ -n "$current" ] || current="(no **Current version: x.y.z.** line in BRIDGE.md)"
 check "status reports BRIDGE.md's current version" "$current" "$(printf '%s' "$out" | grep -o 'Bridge\\":\\"[0-9.]*' | sed 's/.*"//')"
 check "status shows the configured port" yes "$(printf '%s' "$out" | grep -q "Port\\\\\":$port" && echo yes || echo no)"
-check "status reports capabilities" yes "$(printf '%s' "$out" | grep -q 'Capabilities' && printf '%s' "$out" | grep -q 'AddDependency' && printf '%s' "$out" | grep -q 'DialogWatch' && printf '%s' "$out" | grep -q 'AnsweredPrompts' && printf '%s' "$out" | grep -q '"Upload' && printf '%s' "$out" | grep -q 'ConvertModule' && printf '%s' "$out" | grep -q 'CloseModule' && printf '%s' "$out" | grep -q 'CloseDialog' && printf '%s' "$out" | grep -q 'CompareAndMerge' && printf '%s' "$out" | grep -q 'AgentOpenedTabs' && echo yes || echo no)"
+check "status reports capabilities" yes "$(printf '%s' "$out" | grep -q 'Capabilities' && printf '%s' "$out" | grep -q 'AddDependency' && printf '%s' "$out" | grep -q 'DialogWatch' && printf '%s' "$out" | grep -q 'AnsweredPrompts' && printf '%s' "$out" | grep -q '"Upload' && printf '%s' "$out" | grep -q 'ConvertModule' && printf '%s' "$out" | grep -q 'CloseModule' && printf '%s' "$out" | grep -q 'CloseDialog' && printf '%s' "$out" | grep -q 'CompareAndMerge' && printf '%s' "$out" | grep -q 'AgentOpenedTabs' && printf '%s' "$out" | grep -q 'Warnings' && echo yes || echo no)"
 
 out=$(rpc '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"listModules","arguments":{}}}')
 check "listModules fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
@@ -243,6 +243,24 @@ check "setReferenceTenantIdentifier takes true or false" yes "$(printf '%s' "$ou
 
 out=$(rpc '{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"setReferenceTenantIdentifier","arguments":{"module":"X","producer":"Y","entity":"Z","value":true}}}')
 check "setReferenceTenantIdentifier fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":80,"method":"tools/call","params":{"name":"getWarnings","arguments":{}}}')
+check "getWarnings needs a module" yes "$(printf '%s' "$out" | grep -q 'module' && printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":81,"method":"tools/call","params":{"name":"getWarnings","arguments":{"module":"X","hidden":"sometimes"}}}')
+check "getWarnings takes include, exclude or only" yes "$(printf '%s' "$out" | grep -q 'include (the default), exclude or only' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":82,"method":"tools/call","params":{"name":"getWarnings","arguments":{"module":"X","hidden":"only"}}}')
+check "getWarnings fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":83,"method":"tools/call","params":{"name":"hideWarning","arguments":{"module":"X","id":"Y"}}}')
+check "hideWarning needs an ownerKey" yes "$(printf '%s' "$out" | grep -q 'ownerKey' && printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":84,"method":"tools/call","params":{"name":"hideWarning","arguments":{"module":"X","ownerKey":"K","id":"Y","hidden":"maybe"}}}')
+check "hideWarning takes true or false" yes "$(printf '%s' "$out" | grep -q 'hidden must be true or false' && echo yes || echo no)"
+
+out=$(rpc '{"jsonrpc":"2.0","id":85,"method":"tools/call","params":{"name":"hideWarning","arguments":{"module":"X","ownerKey":"K","id":"Y"}}}')
+check "hideWarning fails cleanly outside Service Studio" yes "$(printf '%s' "$out" | grep -q '"isError":true' && echo yes || echo no)"
 
 out=$(rpc '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"deleteModule","arguments":{}}}')
 check "unknown tool -> -32602" yes "$(printf '%s' "$out" | grep -q '"code":-32602' && echo yes || echo no)"

@@ -162,8 +162,9 @@ file), `getConsumers`, `getElementConsumers`, `searchPublicElements`, `listRefer
 module's tab (`closeDialog`, bringing a background tab forward when Service Studio holds one for it), compares an open module with a server version and merges it in, three ways
 (`compareModule`, `mergeModule`: the fix when `omlPublish` refuses a concurrent publication), adds dependencies to an open
 module (`addDependency`), lays out a module's flows (`layoutFlows`), creates, clones, moves or converts
-modules (`createModule`, `cloneModule`, `moveModule`, `convertModule`), and sets Show Tenant Identifier on a reference
-(`setReferenceTenantIdentifier`), without saving or publishing; it uploads
+modules (`createModule`, `cloneModule`, `moveModule`, `convertModule`), sets Show Tenant Identifier on a reference
+(`setReferenceTenantIdentifier`), and says which TrueChange warnings the developer hid and hides them
+(`getWarnings`, `hideWarning`), without saving or publishing; it uploads
 open modules as new versions without publishing them (`uploadModules`), and creates and edits
 applications on the server (`createApplication`, `updateApplication`).
 It takes no session token.
@@ -339,7 +340,7 @@ or the edit needs detail. A module summary built from one getter per element too
 | `getException` / `getImage` / `getResource` / `getScript` / `getEmailTemplate` / `getExternalSite` / `getTheme` | Single named element |
 | `getSerializedObject` / `getSerializedObjectByKey` / `getSerializedObjectByNameAndType` | Raw JSON serialization of an object (by current pointer, by key, or by name + fully-qualified type) |
 | `runQuery` | Generic ModelQL query against the eSpace — use when no specific read tool fits. Query always starts with `Root { … }` |
-| `getValidationMessages` | TrueChange validation messages against the current pointer's OML; optional `filter` of `info` / `warning` / `error` |
+| `getValidationMessages` | TrueChange validation messages against the current pointer's OML; optional `filter` of `info` / `warning` / `error`. It returns warnings the developer hid too, with nothing marking them: the bridge's `getWarnings` says which are hidden ([`BRIDGE.md`](BRIDGE.md)) |
 | `listOpenModules` | The open modules (one row per tab, with `tabId`) + their loaded references, each with `moduleType` (see § 4.1). `listApps` on older builds |
 | `searchApps` | The environment's modules, open or not, grouped by application (§ 0.1) |
 
