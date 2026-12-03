@@ -6,8 +6,10 @@ namespace ServiceStudioBridge;
 /// Closing a dialog that blocks a tab, as its close button does. A Service Studio message closed
 /// that way gives the message's own Cancel answer (MessageDefinition.CancelButton), so the bridge
 /// reads that answer from Service Studio's catalogue first and closes only messages where it commits
-/// nothing: information (only OK, Close, Help or Submit Feedback buttons), or a question whose Cancel
-/// answer is Cancel or Close. Every other window is left for the user.
+/// nothing: information (only OK, Close, Help or Submit Feedback buttons), a question whose Cancel
+/// answer is Cancel or Close, or the reference check's missing-dependencies prompt, whose close is
+/// "not now". Every other window is left for the user. A dialog Service Studio holds for a tab until
+/// it's in front is brought to show first, by selecting the tab.
 /// </summary>
 internal static partial class Studio
 {
@@ -137,11 +139,19 @@ internal static partial class Studio
                 + "which may go ahead with something: ask the user to answer it");
     }
 
+    /// <summary>How long closeDialog waits for a held dialog to show once its tab is in front, and for a message that follows one it closed.</summary>
+    private static readonly TimeSpan DialogShowWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>How many times closeDialog looks again for a message that follows the ones it closed.</summary>
+    private const int MaxCloseRounds = 5;
+
     /// <summary>
     /// Closes the dialogs that match, as their close button does: the modal dialogs of module's tab,
     /// the visible dialogs titled title, or those of that tab with that title. It closes
     /// Service Studio messages whose close answer commits nothing, records each under AnsweredPrompts,
-    /// and lists every other match with why it was left; it fails when none closed.
+    /// and lists every other match with why it was left; it fails when none closed. With a module,
+    /// it first brings the tab forward when Service Studio holds a dialog for it until it's in front,
+    /// so the dialog shows; and after closing, it looks again for a message that follows, a few times.
     /// </summary>
     public static object CloseDialog(string? host, string? module, string? title)
     {
@@ -163,13 +173,128 @@ internal static partial class Studio
             module = name;
         }
 
+        var results = new List<object>();
+        var closedAny = false;
+        var leftReasons = new List<string>();
+        var broughtForward = false;
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        for (var round = 0; round < MaxCloseRounds; round++)
+        {
+            if (tab != null && SurfaceHeldDialogs(tab, module!))
+            {
+                broughtForward = true;
+            }
+
+            var (closed, left, outcomes) = CloseRound(tab, module, title, seen);
+            results.AddRange(outcomes);
+            leftReasons.AddRange(left);
+            closedAny |= closed > 0;
+            if (closed == 0 || tab == null)
+            {
+                break;
+            }
+
+            // A message can follow the one closed, shown or held: give it a moment to come.
+            if (!WaitFor(() => OnUiThread(() => VisibleTabDialogs(tab).Any(w => !seen.Contains(w)) || TryHeldTitles(tab)?.Count > 0), DialogShowWait))
+            {
+                break;
+            }
+        }
+
+        if (!closedAny)
+        {
+            if (leftReasons.Count > 0)
+            {
+                throw new BridgeException("No dialog closed: " + string.Join("; ", leftReasons) + ".");
+            }
+
+            var where = tab != null ? $"in {module}'s tab" : "in Service Studio";
+            throw new BridgeException($"No dialog {(string.IsNullOrWhiteSpace(title) ? string.Empty : $"titled \"{title}\" ")}is open {where}"
+                + (broughtForward ? ", even with its tab brought to the front" : string.Empty)
+                + ": status lists the open ones (Tabs, Windows). A tab busy with no dialog is running something: wait for it.");
+        }
+
+        var busy = tab != null ? StillBusy([ProbeTab(tab)])[0] : null;
+        var held = tab != null ? OnUiThread(() => TryHeldTitles(tab)) : null;
+        var result = new
+        {
+            Dialogs = results,
+            BroughtForward = broughtForward ? $"{module}'s tab, so the dialogs Service Studio held for it showed" : null,
+            Busy = busy,
+            Held = held is { Count: > 0 } ? held : null,
+            Note = busy is true
+                ? "The tab is still busy: something else runs there or waits on a dialog (status lists them under Tabs and Windows). Call status before retrying what the dialog stopped."
+                : "Call status before retrying what the dialog stopped, in case another message followed.",
+        };
+        return connection != null ? Scoped(connection, result) : result;
+    }
+
+    /// <summary>A tab's visible modal dialogs (call on the UI thread).</summary>
+    private static List<object> VisibleTabDialogs(object tab) =>
+        TabDialogs(tab, modal: true).Where(w => Reflect.TryGet(w, "IsVisible") is true).ToList();
+
+    /// <summary>Waits until the check holds, or the time is up; says whether it held.</summary>
+    private static bool WaitFor(Func<bool> check, TimeSpan wait)
+    {
+        var deadline = DateTime.UtcNow + wait;
+        while (true)
+        {
+            if (check())
+            {
+                return true;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return false;
+            }
+
+            Thread.Sleep(250);
+        }
+    }
+
+    /// <summary>
+    /// When Service Studio holds a dialog for the tab until it's in front (or, where the bridge
+    /// can't read that, the tab is busy with no dialog showing), brings the tab forward and waits
+    /// for the dialog to show; says whether it brought the tab forward.
+    /// </summary>
+    private static bool SurfaceHeldDialogs(object tab, string module)
+    {
+        var held = OnUiThread(() => TryHeldTitles(tab));
+        if (held is { Count: 0 } || (held == null && !IsHeld(tab)))
+        {
+            return false;
+        }
+
+        using (var lease = TabChange($"Bringing {module}'s tab forward"))
+        {
+            OnUiThread(() =>
+            {
+                BringTabForward(tab);
+                return 0;
+            });
+            lease.Changed = true;
+        }
+
+        Log.Info($"closeDialog brought {module}'s tab to the front, where Service Studio held {(held == null ? "a dialog" : string.Join(", ", held.Select(h => $"\"{h}\"")))}");
+        WaitFor(() => OnUiThread(() => VisibleTabDialogs(tab).Count > 0), DialogShowWait);
+        return true;
+    }
+
+    /// <summary>
+    /// One pass of closeDialog: closes the matching dialogs whose close answer commits nothing; returns
+    /// how many closed, why each other one was left, and what happened to each.
+    /// </summary>
+    private static (int Closed, List<string> Left, List<object> Outcomes) CloseRound(object? tab, string? module, string? title, HashSet<object> seen)
+    {
         var candidates = OnUiThread(() =>
         {
             var owners = TryDialogOwners();
             // A tab's modal dialogs are the ones that block it, and the ones status lists under Tabs.
             var windows = tab != null ? TabDialogs(tab, modal: true) : Windows().Where(IsDialog);
+            // A window an earlier round left (or closed) is reported once.
             return windows
-                .Where(w => Reflect.TryGet(w, "IsVisible") is true)
+                .Where(w => Reflect.TryGet(w, "IsVisible") is true && seen.Add(w))
                 .Select(w => (Window: w, Title: WindowTitle(w)))
                 .Where(w => string.IsNullOrWhiteSpace(title) || string.Equals(Squash(w.Title), Squash(title), StringComparison.OrdinalIgnoreCase))
                 .Select(w =>
@@ -195,19 +320,19 @@ internal static partial class Studio
                 .ToList();
         });
 
-        if (candidates.Count == 0)
-        {
-            var where = tab != null ? $"in {module}'s tab" : "in Service Studio";
-            throw new BridgeException($"No dialog {(string.IsNullOrWhiteSpace(title) ? string.Empty : $"titled \"{title}\" ")}is open {where}: status lists the open ones (Tabs, Windows). "
-                + "A tab busy with no dialog listed is one Service Studio holds a prompt for until it's in front: openModule on its module brings it forward.");
-        }
-
         // The definitions come from Service Studio's catalogues, off the UI thread: the first lookup reads them all.
+        var prompt = MissingDependenciesIds();
         var verdicts = candidates.Select(c =>
         {
             if (c.Left != null || c.Message == null)
             {
                 return new CloseVerdict(null, "Unknown", c.Left);
+            }
+
+            // The reference check's prompt: closing it is "not now", as the open watch answers it.
+            if (c.Message.Id != null && prompt.Contains(c.Message.Id))
+            {
+                return new CloseVerdict("not now (its close button: Manage Dependencies doesn't open)", c.Message.Type, null);
             }
 
             if (string.IsNullOrEmpty(c.Message.Id) || MessageDefinitionById(c.Message.Id) is not { } definition)
@@ -230,15 +355,20 @@ internal static partial class Studio
             return true;
         }).ToList());
 
-        var results = candidates.Select((c, i) =>
+        var left = new List<string>();
+        var outcomes = candidates.Select((c, i) =>
         {
             var text = c.Message?.Text is { Length: > 300 } full ? full[..300] + "…" : c.Message?.Text;
-            var left = closed[i] ? null : verdicts[i].Left ?? (verdicts[i].Answer != null ? "it had closed already" : null);
+            var reason = closed[i] ? null : verdicts[i].Left ?? (verdicts[i].Answer != null ? "it had closed already" : null);
             if (closed[i])
             {
                 Log.Info($"closeDialog closed \"{c.Title}\" ({c.Message?.Id}, {verdicts[i].Type}) in {c.Module ?? "no tab"}'s tab, answering {verdicts[i].Answer}: {c.Message?.Text}");
                 Remember(c.Title, c.Module != null ? [c.Module] : [],
                     $"Closed by closeDialog as its close button does, answering {verdicts[i].Answer}. {verdicts[i].Type}: {text}");
+            }
+            else
+            {
+                left.Add($"\"{c.Title}\" is {reason ?? "already closed"}");
             }
 
             return (object)new
@@ -250,20 +380,9 @@ internal static partial class Studio
                 Text = text,
                 Status = closed[i] ? "closed" : "left",
                 Answer = closed[i] ? verdicts[i].Answer : null,
-                Reason = left,
+                Reason = reason,
             };
         }).ToList();
-
-        if (!closed.Any(c => c))
-        {
-            throw new BridgeException("No dialog closed: " + string.Join("; ", candidates.Select((c, i) => $"\"{c.Title}\" is {verdicts[i].Left ?? "already closed"}")) + ".");
-        }
-
-        var result = new
-        {
-            Dialogs = results,
-            Note = "Another message can follow the one closed: call status again before retrying what the dialog stopped.",
-        };
-        return connection != null ? Scoped(connection, result) : result;
+        return (closed.Count(c => c), left, outcomes);
     }
 }

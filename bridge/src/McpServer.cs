@@ -22,6 +22,8 @@ internal sealed class McpServer(int port, string token)
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
         Log.Info($"Listening on http://127.0.0.1:{port}/mcp");
+        // Only the process that serves the bridge watches Service Studio's tabs.
+        Studio.StartAgentTabWatch();
         while (listener.IsListening)
         {
             var context = listener.GetContext();

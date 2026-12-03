@@ -41,7 +41,8 @@ soon as the official server covers the same thing: see [Rules for agents](#rules
    conversation. `status` also gives `Capabilities`: whether `openModule`, `closeModule`, `closeDialog`, `compareModule` and `mergeModule` (`CompareAndMerge`), `addDependency`,
    `layoutFlows`, the application tools (`Applications`), `createModule`, `cloneModule`, `moveModule`, `convertModule`,
    `setReferenceTenantIdentifier` (`ReferenceTenantIdentifier`), `getElementConsumers`'
-   usage counts and parts (`UsageCount`) and the dialog watch (`DialogWatch`) work with this Service Studio build, which updates itself. When one
+   usage counts and parts (`UsageCount`), the dialog watch (`DialogWatch`) and its watch over the tabs Service Studio's own `openModule`
+   opens (`AgentOpenedTabs`) work with this Service Studio build, which updates itself. When one
    isn't `ok`, don't call it: tell the user, and give the official way (ask them to open or close the
    module, to answer a dialog, to merge in Compare and Merge, to add the dependency in Manage Dependencies, to create or convert it in Service
    Studio, or to run Find Usages in all Modules there).
@@ -67,7 +68,7 @@ and user).
 | `getApplicationDependencies` | An application's dependencies on other applications | No application-level view |
 | `openModule` | Opens a module in a new Service Studio tab, as Open from environment does: the published version, or `version` (`latest`, a number); no file is written | Older builds have no `openModule` |
 | `closeModule` | Closes a module's tab in Service Studio, as the tab's Close does, asking nobody; refuses unsaved changes unless `force` (Don't Save) | Older builds have no `closeModule`; newer ones always ask the developer whether to save |
-| `closeDialog` | Closes a dialog that blocks a module's tab, as its close button does: only Service Studio messages whose close answer commits nothing | Nothing answers a dialog: every call is "busy" until the user does |
+| `closeDialog` | Closes the dialogs that block a module's tab, as their close button does: only Service Studio messages whose close answer commits nothing, bringing the tab forward first when Service Studio holds one for it until it's in front | Nothing answers a dialog: every call is "busy" until the user does, and a prompt held for a background tab waits until someone clicks the tab |
 | `compareModule` | Compares an open module with a server version three ways, as Compare and Merge does but with no window: each element that differs, where it changed, conflicts | `omlMerge` is two-way against the edit session's snapshot; Compare and Merge is a window |
 | `mergeModule` | Merges a server version into an open module three ways, with Service Studio's automatic resolution and per-element sides, as one undoable step; the tab is then based on that version | After another developer publishes, `omlPublish` refuses a concurrent publication and only 1-Click Publish's merge window fixes it |
 | `addDependency` | Adds a dependency on another module's public element to a module open in Service Studio, unsaved | `AddDependency` fails inside `applyModelApiCode` (upstream issue #10) |
@@ -102,7 +103,9 @@ Requests that need the bridge, because Service Studio's own server can't answer 
   `version: "latest"`.
 - "Close module X", "close the tabs you opened": `closeModule`. "Close it without saving", "don't save", "discard
   the changes and close it": the bridge's `closeModule` with `force: true`, even where Service Studio has its own.
-- "Close that error", a tab busy with a message your call raised: `closeDialog`.
+- "Close that error", a tab busy with a message your call raised: `closeDialog`. Service Studio's `openModule` "waiting
+  for the developer in a dialog" in a module you opened, or `status` listing a tab's `Held` dialogs: `closeDialog` with
+  that module.
 - "What changed on the server?", `omlPublish` refusing a concurrent publication: `compareModule`; "merge the server's
   version in": `mergeModule`.
 - "Add a dependency on X", or any change that uses another module's element ("create a wrapper
@@ -151,6 +154,17 @@ How the bridge fits with SKILL.md:
   again, less often each time, and watches it for up to an hour. Either way the references stay as the module
   saved them, unchecked: refresh them (§ 3.2) before relying on producers' latest signatures, and
   fix missing ones with `addDependency`.
+- **The prompt in a tab Service Studio's own `openModule` opened.** Service Studio's `openModule`
+  opens a module in a background tab and lets the reference check run. When references are
+  incompatible or missing, Service Studio holds the missing-dependencies prompt until that tab is
+  in front, and its `openModule` answers `opening`, "waiting for the developer in a dialog there".
+  The bridge watches the tabs Service Studio's `openModule` opened: within a few seconds it brings
+  such a tab to the front and closes that prompt as its close button does ("not now", so Manage
+  Dependencies doesn't open), and `status` lists it under `AnsweredPrompts`. Call `openModule`
+  again to learn how the opening ended, then refresh the references (§ 3.2). It does so only for
+  that prompt and only in those tabs; another dialog held there is closed by `closeDialog` with the
+  module when it's safe. Bridges before 0.24.0 only focused a tab they meant to bring forward,
+  which doesn't show a held prompt: it showed only when something else switched tabs.
 - **Closing a module (§ 0.1).** When the server has no `closeModule`, close what you opened
   (`openModule`, `createModule`, `cloneModule`) with the bridge's `closeModule` once you're done
   with it, and another module only when the user asks: never one the user opened. Unlike the
@@ -211,23 +225,27 @@ How the bridge fits with SKILL.md:
   `omlPublish`, `omlMerge`) means the module's tab didn't run anything within a second, and it
   doesn't say why. Call `status` at once, rather than retrying: `Windows` names a dialog in the
   way and the module whose tab it belongs to, and `Tabs` marks each tab `Busy` with the dialogs
-  listed for it. A tab busy with no dialog listed is one Service Studio is holding a prompt for
-  until it's in front: `openModule` on that module brings its tab forward and closes the
-  missing-dependencies prompt if that's what shows (its result says so); then call `status` again.
-  A dialog listed is closed with `closeDialog` when your own work raised it (below); anything
-  else is the user's to answer.
+  listed for it and, under `Held`, the ones Service Studio holds until the tab is in front (the
+  tab waits on them all the same). A dialog listed or held is closed with `closeDialog` on that
+  module when your own work raised it, or it's the missing-dependencies prompt in a module you
+  opened (below): for a held one, it brings the tab forward first. Anything else is the user's to
+  answer. A tab busy with nothing listed or held is running something: wait for it.
 - **Closing a dialog.** An error your call raised, such as "Connection time out" during
   `omlRefreshReferences`, blocks the module's tab, and every call to it, until someone closes it.
   `closeDialog` closes it as its close button does: name the module whose tab has it, its title
   as `status` lists it, or both. Closing a Service Studio message gives the message's own Cancel
   answer, so the bridge reads that answer from Service Studio's catalogue first and closes only a
   message where it commits nothing: information (an error, warning or notice with OK or Close
-  only), or a question whose Cancel answer is Cancel or Close. It leaves, saying why, a question
-  whose close answer is Yes, No or another choice, a progress window (an operation running: wait
-  for it), a window that isn't a message (Manage Dependencies, for one), and a message no catalogue
-  has. Ask the user about those, and about any dialog the user's own action raised: they may be
-  answering it. `status` lists each one closed under `AnsweredPrompts`. Another message can follow
-  it, so call `status` again before retrying what it stopped.
+  only), a question whose Cancel answer is Cancel or Close, and the missing-dependencies prompt,
+  whose close is "not now". It leaves, saying why, a question whose close answer is Yes, No or
+  another choice, a progress window (an operation running: wait for it), a window that isn't a
+  message (Manage Dependencies, for one), and a message no catalogue has. Ask the user about
+  those, and about any dialog the user's own action raised: they may be answering it. With the
+  module named, it first brings the tab to the front when Service Studio holds a dialog for it
+  (the tab switches, as a click on it does), and after closing it looks a few times for a message
+  that follows; its result says whether the tab is still `Busy` and what's still `Held`. `status`
+  lists each one closed under `AnsweredPrompts`; call it again before retrying what the dialog
+  stopped.
 - **A dialog open in Service Studio** stops the module's queue, where `addDependency` and
   `layoutFlows` wait. They fail within seconds, naming the dialog ("Service Studio has a dialog
   open (…)"): close it with `closeDialog` when your own work raised it, or ask the user to answer
@@ -420,7 +438,7 @@ The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startu
 inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
 isn't scripted yet) and the .NET 10 SDK.
 
-**Current version: 0.23.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.24.0.** An installed bridge reports its version in `status` (`Bridge`) and
 in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
 is older than 0.2.0.
 

@@ -35,7 +35,7 @@ or a session secret.
 | `downloadModule` | A module's OML file, published, latest or any version number, and its path |
 | `openModule` | Opens a module in a new Service Studio tab, as *Open from environment* does (no file written) |
 | `closeModule` | Closes a module's tab in Service Studio, as the tab's *Close* does, asking nobody; refuses unsaved changes unless `force` (*Don't Save*) |
-| `closeDialog` | Closes a dialog that blocks a module's tab, as its close button does: only Service Studio messages whose close answer commits nothing |
+| `closeDialog` | Closes the dialogs that block a module's tab, as their close button does: only Service Studio messages whose close answer commits nothing, bringing the tab forward first when Service Studio holds one until it's in front |
 | `compareModule` | Compares an open module with a server version three ways, as Compare and Merge does with no window: what differs, where, conflicts |
 | `mergeModule` | Merges a server version into an open module three ways (automatic resolution, per-element sides), as one undoable step, unsaved |
 | `addDependency` | Adds a dependency on another module's public element to a module open in Service Studio (unsaved) |
@@ -76,8 +76,10 @@ Service Studio is signed in to several at once, the tools ask for a `host` inste
   delete the application.
 - **Answers nothing that goes ahead.** `closeDialog` closes a Service Studio message only when
   its close button's answer, read from Service Studio's own catalogue, commits nothing (OK on an
-  error or notice, a question's Cancel); it leaves every other dialog for you, and agents close
-  only dialogs their own calls raised.
+  error or notice, a question's Cancel, the missing-dependencies prompt's "not now"); it leaves
+  every other dialog for you, and agents close only dialogs their own calls raised. Unasked, the
+  bridge closes only the reference check's messages in the modules agents open, its own
+  `openModule`'s and Service Studio's.
 - **Merges nothing unasked.** `mergeModule` changes only the open module, as one undoable step,
   unsaved, and refuses while a conflict has no side; agents call it only when you ask.
 - **Your access, nothing more.** It acts as the user Service Studio is signed in as, so it can

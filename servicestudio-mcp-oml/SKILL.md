@@ -159,7 +159,7 @@ environment Service Studio is signed in to, so it also reaches modules that aren
 `listApplications`, `listModules`, `getModuleVersions`, `downloadModule` (any version's OML
 file), `getConsumers`, `getElementConsumers`, `searchPublicElements`, `listReferenceable` and
 `getApplicationDependencies`. It also opens and closes modules (`openModule`, `closeModule`), closes a message that blocks a
-module's tab (`closeDialog`), compares an open module with a server version and merges it in, three ways
+module's tab (`closeDialog`, bringing a background tab forward when Service Studio holds one for it), compares an open module with a server version and merges it in, three ways
 (`compareModule`, `mergeModule`: the fix when `omlPublish` refuses a concurrent publication), adds dependencies to an open
 module (`addDependency`), lays out a module's flows (`layoutFlows`), creates, clones, moves or converts
 modules (`createModule`, `cloneModule`, `moveModule`, `convertModule`), and sets Show Tenant Identifier on a reference

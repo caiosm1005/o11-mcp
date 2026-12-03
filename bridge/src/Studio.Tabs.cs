@@ -133,14 +133,15 @@ internal static partial class Studio
         // where the close would wait.
         if (StillBusy([ProbeTab(tab)])[0] is true)
         {
-            var dialogs = OnUiThread(() => TabDialogs(tab, modal: true).Select(WindowTitle).ToList());
+            var dialogs = OnUiThread(() => TabDialogs(tab, modal: true).Select(WindowTitle).Concat(TryHeldTitles(tab) ?? []).ToList());
             throw new BridgeException(dialogs.Count > 0
                 ? $"{module}'s tab has a dialog open ({string.Join("; ", dialogs.Select(d => $"\"{d}\""))}), and Service Studio runs nothing else in it "
-                    + "until someone answers it: closeDialog closes a message whose close answer commits nothing, when your own work raised it; otherwise "
-                    + "ask the user to answer it. Then call closeModule again."
+                    + "until someone answers it: closeDialog on the module closes a message whose close answer commits nothing (bringing the tab forward "
+                    + "when Service Studio holds the message until it's in front), when your own work raised it; otherwise ask the user to answer it. "
+                    + "Then call closeModule again."
                 : $"{module}'s tab is busy with no dialog showing: Service Studio is running something there, or holding a prompt for it until it's in front. "
-                    + $"openModule on {module} brings a held tab forward (and closes the missing-dependencies prompt if that's what shows), or ask the user to "
-                    + "select the tab; call closeModule again once status no longer lists the tab as busy.");
+                    + $"closeDialog on {module} brings a held tab forward and closes the prompt when that's safe, or ask the user to select the tab; "
+                    + "call closeModule again once status no longer lists the tab as busy.");
         }
 
         // One tab change at a time, and none while another tab is still being opened: the two swap the

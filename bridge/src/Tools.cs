@@ -130,11 +130,14 @@ internal static class Tools
         new("closeDialog",
             "Closes a dialog that blocks a module's tab (Service Studio's own server answers \"busy\" while one is open), as its close button does: the " +
             "dialogs of module's tab, or the dialogs titled title, as status lists them (Tabs, Windows). It closes only Service Studio messages whose close " +
-            "answer commits nothing, read from Service Studio's catalogue: information (an error, warning or notice with OK or Close only), or a question " +
-            "whose close answer is its Cancel or Close. It leaves, saying why, a question whose close answer is Yes, No or another choice, a progress window " +
-            "(an operation running), and any window that isn't a message (Manage Dependencies, for one): ask the user about those. Close only a dialog that " +
-            "stops your own work, such as an error your call raised; one the user is answering is theirs. Each one closed goes under status's AnsweredPrompts; " +
-            "another message can follow it.",
+            "answer commits nothing, read from Service Studio's catalogue: information (an error, warning or notice with OK or Close only), a question " +
+            "whose close answer is its Cancel or Close, and the missing-dependencies prompt (closing it is \"not now\"). It leaves, saying why, a question " +
+            "whose close answer is Yes, No or another choice, a progress window (an operation running), and any window that isn't a message (Manage " +
+            "Dependencies, for one): ask the user about those. With module, it first brings the tab to the front when Service Studio holds a dialog for it " +
+            "until it's in front (status lists those under Tabs as Held; Service Studio's openModule says it's \"waiting for the developer in a dialog\"), " +
+            "and after closing it looks again for a message that follows; it reports whether the tab is still busy. Close only a dialog that stops your own " +
+            "work, such as an error your call raised or a prompt in a module you opened; one the user is answering is theirs. Each one closed goes under " +
+            "status's AnsweredPrompts.",
             [Host,
                 new("module", "string", "The module whose tab has the dialog: " + OpenModuleForms + " Name it, the title, or both."),
                 new("title", "string", "The dialog's title, as status lists it under Tabs or Windows: only dialogs with this title close.")],

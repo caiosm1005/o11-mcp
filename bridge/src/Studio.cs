@@ -169,7 +169,7 @@ internal static partial class Studio
                     + $"not version {wanted.Version}: close its tab in Service Studio, then call openModule again.");
             }
 
-            // Busy with no dialog showing: Service Studio holds a prompt for the tab until it's in front.
+            // Service Studio holds a prompt for the tab until it's in front.
             // A module the watch already has (its open in progress) is left to it.
             if (Opening.ContainsKey(name) || !IsHeld(tab))
             {
@@ -178,7 +178,11 @@ internal static partial class Studio
 
             using (TabChange($"Bringing {name}'s tab forward"))
             {
-                OnUiThread(() => Reflect.Call(tab, "Activate"));
+                OnUiThread(() =>
+                {
+                    BringTabForward(tab);
+                    return 0;
+                });
             }
 
             WatchForMissingDependencies(name, connection.Host, Reflect.TryGet(found, "Key")?.ToString(), promptOnly: true);
@@ -453,6 +457,8 @@ internal static partial class Studio
             LayoutExpressions = Check(() => { if (LayoutMembers().ExpressionsMissing is { } missing) throw new BridgeException(missing); }),
             // openModule closes the missing-dependencies prompt, and waits name the dialog in their way.
             DialogWatch = Check(DialogMembers),
+            // The prompt is closed too in the tabs Service Studio's own openModule opens, read from its server.
+            AgentOpenedTabs = Check(() => AgentOpenedTabsMembers()),
             // uploadModules runs Service Studio's own Upload command.
             Upload = Check(UploadMembers),
             // getElementConsumers loads the producer and asks the server about one of its elements.

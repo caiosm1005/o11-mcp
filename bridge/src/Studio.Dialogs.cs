@@ -237,8 +237,8 @@ internal static partial class Studio
         _ = (messages.GetProperty("TelemetryData"), PrivateFieldInfo(messages, "GetInitialMessagesInfo")) is ({ }, { })
             ? 0 : throw new BridgeException("a member the bridge reads to recognise Service Studio's messages is missing");
         // ProgressView's public MainModule (its base's, typed IViewModule) returns its ProgressViewModule.
-        _ = Reflect.FindType("ServiceStudio.Presenter.ITopLevelPresenter", "ServiceStudio.Presenter").GetMethod("Activate", Type.EmptyTypes)
-            ?? throw new BridgeException("ITopLevelPresenter.Activate is missing");
+        // A held prompt shows once its tab is selected in its window.
+        _ = TabSelectionMembers();
         var progress = Reflect.FindType("ServiceStudio.WebViewImplementation.ProgressView", "ServiceStudio.WebViewImplementation");
         _ = progress.GetProperty("MainModule", BindingFlags.Public | BindingFlags.Instance) ?? throw new BridgeException("ProgressView.MainModule is missing");
         var module = Reflect.FindType("ServiceStudio.WebViewImplementation.ProgressViewModule", "ServiceStudio.WebViewImplementation");
@@ -296,16 +296,18 @@ internal static partial class Studio
     }
 
     /// <summary>
-    /// Whether a tab is held: busy for over a second with no modal dialog listed for it, which is how
-    /// a prompt or progress window Service Studio holds until the tab is in front looks.
+    /// Whether a tab is held: Service Studio holds a dialog for it until it's in front (HeldDialogs),
+    /// or it's busy for over a second with no modal dialog listed for it, which is how that looks
+    /// where the bridge can't read the held dialogs.
     /// </summary>
     private static bool IsHeld(object tab) =>
-        StillBusy([ProbeTab(tab)])[0] is true && OnUiThread(() => TabDialogs(tab, modal: true).Count == 0);
+        OnUiThread(() => TryHeldTitles(tab)?.Count > 0)
+        || (StillBusy([ProbeTab(tab)])[0] is true && OnUiThread(() => TabDialogs(tab, modal: true).Count == 0));
 
     /// <summary>
     /// Every module tab, for status: whether it's busy (its queue didn't run an empty action within a
-    /// second, as Service Studio's own server tells it) and the modal dialogs listed for it. A tab
-    /// busy with none listed is one Service Studio holds something for until it's in front.
+    /// second, as Service Studio's own server tells it), the modal dialogs listed for it, and the ones
+    /// Service Studio holds for it until it's in front, by title.
     /// </summary>
     private static object? TabList()
     {
@@ -314,7 +316,8 @@ internal static partial class Studio
             var tabs = OnUiThread(() => Aggregators()
                 .Select(a => (Tab: a,
                     Module: Reflect.TryGet(Reflect.TryGet(a, "OwnerESpace"), "Name") as string ?? "(loading)",
-                    Dialogs: TabDialogs(a, modal: true).Select(WindowTitle).ToList()))
+                    Dialogs: TabDialogs(a, modal: true).Select(WindowTitle).ToList(),
+                    Held: TryHeldTitles(a)))
                 .ToList());
             var busy = StillBusy(tabs.Select(t => ProbeTab(t.Tab)).ToList());
             return tabs.Select((t, i) => (object)new
@@ -323,11 +326,15 @@ internal static partial class Studio
                     TabId = TabId(t.Tab),
                     Busy = busy[i],
                     t.Dialogs,
-                    Note = busy[i] is true && t.Dialogs.Count == 0
-                        ? "Busy with no dialog showing: Service Studio is most likely holding a prompt for this tab until it's in front. "
-                            + "openModule on this module brings the tab forward (and closes the missing-dependencies prompt if that's what shows); "
-                            + "or ask the user to select the tab."
-                        : null,
+                    Held = t.Held is { Count: > 0 } ? t.Held : null,
+                    Note = t.Held is { Count: > 0 }
+                        ? "Service Studio holds these dialogs for this tab until it's in front, and the tab waits on them. closeDialog on this module "
+                            + "brings the tab forward and closes the ones whose close answer commits nothing (the missing-dependencies prompt among them); "
+                            + "ask the user about the others."
+                        : busy[i] is true && t.Dialogs.Count == 0
+                            ? "Busy with no dialog showing: Service Studio is running something in this tab, or holding a prompt for it until it's in front. "
+                                + "closeDialog on this module brings the tab forward and closes the prompt if it's safe; or ask the user to select the tab."
+                            : null,
                 })
                 .ToList();
         }
@@ -563,8 +570,8 @@ internal static partial class Studio
     /// Service Studio holds a module's missing-dependencies prompt until its tab is selected, and
     /// the opens queued after it wait meanwhile. So a couple of seconds after a module being opened
     /// has loaded (time for its reference check to be cancelled), its tab is brought to the front,
-    /// as a click on it does (ITopLevelPresenter.Activate): a prompt it was holding then shows, and
-    /// the watch closes it. The check can end on its own, too fast to be seen, and its prompt come
+    /// as a click on it does (BringTabForward): a prompt it was holding then shows, and the watch
+    /// closes it. The check can end on its own, too fast to be seen, and its prompt come
     /// after another open has taken the front: so while the tab is held (busy, no dialog showing),
     /// it's brought forward again, 5 s after the last time and twice as long each time after that,
     /// up to MaxActivations times, one tab at a time.
@@ -599,7 +606,7 @@ internal static partial class Studio
                 progress.Activations++;
                 progress.LastActivated = now;
                 recently = true;
-                Reflect.Call(tab, "Activate");
+                BringTabForward(tab);
                 done.Add((module, progress.Activations));
             }
 
