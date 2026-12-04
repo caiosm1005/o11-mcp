@@ -1,11 +1,21 @@
 #!/bin/sh
 # Offline smoke test: loads the hook into a fake process named ServiceStudio through
 # DOTNET_STARTUP_HOOKS, as Service Studio would, and checks the HTTP and MCP surface.
-# Touches nothing outside a temporary folder; needs the .NET SDK and curl.
+# Touches nothing outside a temporary folder; needs the .NET SDK and curl. Runs on macOS, and on
+# Windows in Git Bash.
 set -u
 
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d)
+exe=""
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    windows=yes
+    exe=.exe
+    work=$(cygpath -m "$work")   # C:/…: a path both Git Bash and Windows programs read
+    ;;
+  *) windows="" ;;
+esac
 port=48799
 pids=""
 failures=0
@@ -44,7 +54,7 @@ check "bridge assembly not even loaded there" yes "$(grep -q 'bridge loaded: Fal
 stop
 # (A VAR=value prefix on a function call outlives the call in POSIX sh: export and unset instead.)
 export SSBRIDGE_DISABLE=1
-start "$work/host/ServiceStudio"; sleep 2
+start "$work/host/ServiceStudio$exe"; sleep 2
 check "no bridge with SSBRIDGE_DISABLE=1" "closed" "$(listening && echo open || echo closed)"
 stop
 unset SSBRIDGE_DISABLE
@@ -57,7 +67,7 @@ if dotnet --list-runtimes | grep -q '^Microsoft.NETCore.App 8\.'; then
   start dotnet "$work/host8/ServiceStudio.dll"; sleep 2
   check "a .NET 8 app starts with the hook" yes "$(alive)"
   stop
-  start "$work/host8/ServiceStudio"; sleep 2
+  start "$work/host8/ServiceStudio$exe"; sleep 2
   check "a .NET 8 app named ServiceStudio starts with the hook" yes "$(alive)"
   check "no bridge on .NET 8" "closed" "$(listening && echo open || echo closed)"
   stop
@@ -66,11 +76,18 @@ else
 fi
 
 # The real thing: a process named ServiceStudio.
-start "$work/host/ServiceStudio"
+start "$work/host/ServiceStudio$exe"
 wait_port || { echo "FAIL the bridge never listened"; cat "$SSBRIDGE_HOME/bridge.log" 2>/dev/null; exit 1; }
 check "host process still running" "yes" "$(kill -0 "$pid" 2>/dev/null && echo yes || echo no)"
 check "bridge assembly loaded by the hook" yes "$(grep -q 'bridge loaded: True' "$work/host.out" && echo yes || echo no)"
-check "token file readable by the user only" "-rw-------" "$(ls -l "$SSBRIDGE_HOME/token" | cut -c1-10)"
+user_only() { # file: yes when only the current user can read or write it
+  if [ -n "$windows" ]; then
+    SSB_FILE=$(cygpath -w "$1") powershell.exe -NoProfile -NonInteractive -Command '$a = Get-Acl -LiteralPath $env:SSB_FILE; $r = @($a.Access); $me = [Security.Principal.WindowsIdentity]::GetCurrent().User; if ($a.AreAccessRulesProtected -and $r.Count -eq 1 -and $r[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Equals($me)) { Write-Output yes } else { Write-Output no }' | tr -d '\r'
+  else
+    [ "$(ls -l "$1" | cut -c1-10)" = "-rw-------" ] && echo yes || echo no
+  fi
+}
+check "token file readable by the user only" yes "$(user_only "$SSBRIDGE_HOME/token")"
 
 token=$(cat "$SSBRIDGE_HOME/token")
 url="http://127.0.0.1:$port/mcp"
@@ -80,9 +97,11 @@ rpc() { curl -s --max-time 10 -H "Authorization: Bearer $token" -H 'Content-Type
 check "no token -> 401" 401 "$(status -X POST -d '{}' "$url")"
 check "wrong token -> 401" 401 "$(status -X POST -H 'Authorization: Bearer nope' -d '{}' "$url")"
 check "browser Origin -> 403" 403 "$(status -X POST -H "Authorization: Bearer $token" -H 'Origin: https://evil.example' -d '{}' "$url")"
-# HttpListener itself answers 404 for a Host it has no prefix for; the bridge answers 403 otherwise.
+# HttpListener itself answers 404 for a Host it has no prefix for (400 on Windows, where http.sys
+# does); the bridge answers 403 otherwise.
 code=$(status -X POST -H "Authorization: Bearer $token" -H "Host: evil.example:$port" -d '{}' "$url")
-check "foreign Host refused" yes "$(if [ "$code" = 403 ] || [ "$code" = 404 ]; then echo yes; else echo "no ($code)"; fi)"
+case "$code" in 400|403|404) refused=yes ;; *) refused="no ($code)" ;; esac
+check "foreign Host refused" yes "$refused"
 check "GET -> 405" 405 "$(status -H "Authorization: Bearer $token" "$url")"
 check "other path -> 404" 404 "$(status -H "Authorization: Bearer $token" "http://127.0.0.1:$port/")"
 check "notification -> 202" 202 "$(status -X POST -H "Authorization: Bearer $token" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$url")"

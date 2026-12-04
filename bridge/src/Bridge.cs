@@ -1,4 +1,7 @@
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text.Json.Nodes;
 
 namespace ServiceStudioBridge;
@@ -93,12 +96,34 @@ internal static class Paths
 
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         File.WriteAllText(TokenFile, token);
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                RestrictToCurrentUser(TokenFile);
+            }
+            catch (Exception ex)
+            {
+                // %LOCALAPPDATA% is yours already (and SYSTEM's and administrators'): serve anyway.
+                Log.Error("Couldn't restrict the token file to the current user", ex);
+            }
+        }
+        else
         {
             File.SetUnixFileMode(TokenFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
 
         return token;
+    }
+
+    /// <summary>Leaves the file one access rule, the current user's, and none inherited, as bridge/scripts/install.ps1 does.</summary>
+    [SupportedOSPlatform("windows")]
+    private static void RestrictToCurrentUser(string path)
+    {
+        var security = new FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(security);
     }
 }
 

@@ -461,12 +461,13 @@ manual step SKILL.md § 8 gives for it.
 ## Setup
 
 The bridge's code is in the fork's [`bridge/`](../bridge/) folder: a .NET startup hook that runs
-inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS (Windows
-isn't scripted yet) and the .NET 10 SDK.
+inside Service Studio and serves MCP on `http://127.0.0.1:48720/mcp`. It needs macOS or
+Windows, and the .NET 10 SDK. Its folder (the bridge's folder below) is
+`~/Library/Application Support/ServiceStudioBridge` on macOS and
+`%LOCALAPPDATA%\ServiceStudioBridge` on Windows.
 
-**Current version: 0.25.0.** An installed bridge reports its version in `status` (`Bridge`) and
-in `~/Library/Application Support/ServiceStudioBridge/bin/VERSION`. An install without that file
-is older than 0.2.0.
+**Current version: 0.26.0.** An installed bridge reports its version in `status` (`Bridge`) and
+in `bin/VERSION` in the bridge's folder. An install without that file is older than 0.2.0.
 
 Installing the skill doesn't install the bridge: the skill installer copies only this folder.
 Get the fork, then run the bridge's installer from it:
@@ -479,22 +480,30 @@ git clone --depth 1 https://github.com/caiosm1005/o11-mcp.git
 o11-mcp/bridge/scripts/install.sh
 ```
 
-The installed bridge doesn't need the clone afterwards. To remove it, run
-`bridge/scripts/uninstall.sh` from any checkout of the fork. Then:
+On Windows, in PowerShell or Git Bash:
 
-1. **Quit and reopen Service Studio** from the Dock or Finder (not from a terminal that was open
-   before the install), so it loads the bridge.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File o11-mcp/bridge/scripts/install.ps1
+```
+
+The installed bridge doesn't need the clone afterwards. To remove it, run
+`bridge/scripts/uninstall.sh` (Windows: `uninstall.ps1`, as above) from any checkout of the fork.
+Then:
+
+1. **Quit and reopen Service Studio** from the Dock or Finder, or the Start menu on Windows (not
+   from a terminal that was open before the install), so it loads the bridge.
 2. **Register the bridge with your agent**, once. For Claude Code, run the command the installer
-   prints (`claude mcp add-json --scope user servicestudio-bridge …`). Other agents: add an HTTP
-   MCP server at `http://127.0.0.1:48720/mcp` that sends the header
-   `~/Library/Application Support/ServiceStudioBridge/headers.sh` prints.
+   prints (`claude mcp add-json --scope user servicestudio-bridge …`; on Windows it prints one
+   for PowerShell and one for Git Bash, or, when `claude` isn't on `PATH`, the entry to add to
+   `.claude.json`). Other agents: add an HTTP MCP server at `http://127.0.0.1:48720/mcp` that
+   sends the header `headers.sh` (Windows: `headers.cmd`) in the bridge's folder prints.
 3. **Start a new agent session.** The bridge's tools appear only in sessions started after it's
    registered.
 
-**Updating** an installed bridge: run `bridge/scripts/install.sh` again from an up-to-date
-checkout of the fork. It rebuilds the bridge and keeps its token, port, login item and
-registration. Then quit and reopen Service Studio, which keeps the old bridge loaded until then,
-and start a new agent session so it sees the new tool list.
+**Updating** an installed bridge: run the installer again from an up-to-date checkout of the fork.
+It rebuilds the bridge and keeps its token, port, registration and, on macOS, login item. Then
+quit and reopen Service Studio, which keeps the old bridge loaded until then, and start a new
+agent session so it sees the new tool list.
 
 Requirements, safety, Windows notes and tests: [`bridge/README.md`](../bridge/README.md).
 
@@ -504,26 +513,30 @@ When the user asks for something the bridge covers (rule 4) and no `servicestudi
 are available, even if the official docs call the request unsupported or a manual step, and when
 rule 6 finds the installed bridge out of date:
 
-1. **Check whether it's installed already, and at which version.** If
-   `~/Library/Application Support/ServiceStudioBridge/bin` exists, its `VERSION` file (or
-   `status`, when the tools are available) gives the version. At the
+1. **Check whether it's installed already, and at which version.** If `bin` exists in the
+   [bridge's folder](#setup), its `VERSION` file (or `status`, when the tools are available)
+   gives the version. At the
    [current version](#setup), don't reinstall: see
    [Installed, but no tools](#installed-but-no-tools-agents), and register the bridge if your
    agent doesn't list it (step 2 above). Older, or no `VERSION` file: offer an update through steps 2 to 5. In step 3, say that it
-   rebuilds the installed bridge and keeps its token, port, login item and registration.
-2. **Check that it can be installed:** macOS, and `dotnet --version` 10 or later. If not, tell
+   rebuilds the installed bridge and keeps its token, port, registration and, on macOS, login item.
+2. **Check that it can be installed:** macOS or Windows, and `dotnet --version` 10 or later. If not, tell
    the user what the bridge would add and point them to [`bridge/README.md`](../bridge/README.md),
    without offering.
-3. **Say what installing does, then ask.** It builds the bridge into
-   `~/Library/Application Support/ServiceStudioBridge`. It adds a login item, "Service Studio
-   MCP Bridge", which adds the bridge to `DOTNET_STARTUP_HOOKS` for apps opened from then on; macOS
-   shows a notice about it. It registers the bridge with your agent. The tools appear only after
-   Service Studio is restarted and a new agent session starts.
-4. **Only after an explicit yes:** run `bridge/scripts/install.sh` from the checkout of the fork
+3. **Say what installing does, then ask.** It builds the bridge into the
+   [bridge's folder](#setup). On macOS it adds a login item, "Service Studio MCP Bridge", which
+   adds the bridge to `DOTNET_STARTUP_HOOKS` for apps opened from then on; macOS shows a notice
+   about it. On Windows it adds the bridge to the user's `DOTNET_STARTUP_HOOKS` variable. It
+   registers the bridge with your agent. The tools appear only after Service Studio is restarted
+   and a new agent session starts.
+4. **Only after an explicit yes:** run `bridge/scripts/install.sh` (Windows:
+   `powershell -NoProfile -ExecutionPolicy Bypass -File bridge/scripts/install.ps1`) from the checkout of the fork
    your project already holds (a Git submodule, say), at the commit it's on, so the bridge
    installed is the one this file describes; only without one, clone the fork into a temporary
    folder and run it from there. Then run the registration command it prints (not when updating
-   a bridge your agent already lists). If a step fails, show the user its output and stop.
+   a bridge your agent already lists); on Windows, the one for the shell you run it in. When it
+   prints an entry for `.claude.json` instead (`claude` isn't on `PATH`), show it to the user to
+   add, rather than editing the file yourself. If a step fails, show the user its output and stop.
 5. **Hand over:** ask the user to quit and reopen Service Studio and to start a new session.
    Don't restart Service Studio yourself.
 6. **Declined?** Carry on without the bridge (or with the installed one, for an update), and
@@ -536,9 +549,11 @@ session starts, so if Service Studio wasn't running then, the session can mark
 `servicestudio-bridge` as failed and not try again, even once Service Studio is open (seen with
 Claude Code).
 
-1. **Check the port**: `nc -z 127.0.0.1 48720` (the port is in
-   `~/Library/Application Support/ServiceStudioBridge/config.json`).
-2. **Closed?** Ask the user to open Service Studio from the Dock or Finder and sign in, then
+1. **Check the port**: `nc -z 127.0.0.1 48720` on macOS;
+   `powershell -NoProfile -Command "Test-NetConnection 127.0.0.1 -Port 48720 -InformationLevel Quiet"`
+   on Windows (the port is in `config.json` in the [bridge's folder](#setup)).
+2. **Closed?** Ask the user to open Service Studio from the Dock or Finder (the Start menu on
+   Windows) and sign in, then
    check again. If it was already running when the bridge was installed or updated, it has to
    be quit and reopened.
 3. **Open:** ask the user to start a new session, which connects to the bridge and lists its

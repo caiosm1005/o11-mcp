@@ -14,7 +14,7 @@ It's a .NET startup hook. Service Studio loads it at start through `DOTNET_START
 it serves MCP on `http://127.0.0.1:48720/mcp`. The hook itself is a small .NET Standard loader
 (`ServiceStudioBridge.Hook.dll`) that any .NET app can load. It loads the bridge
 (`ServiceStudioBridge.dll`, .NET 10) only inside Service Studio. That's far from Service Studio's own MCP server
-(41820 and the ports after it) and below macOS's ephemeral range. Every call goes through
+(41820 and the ports after it) and below the ephemeral ports macOS and Windows hand out (49152 and up). Every call goes through
 Service Studio's own server connection: its login, its services, the same ones its
 *Open from environment* and *Manage Dependencies* dialogs use. The bridge never sees a password
 or a session secret.
@@ -97,7 +97,8 @@ Service Studio is signed in to several at once, the tools ask for a `host` inste
   hook an app's runtime can't load stops that app from starting. The loader targets .NET
   Standard 2.0, so apps on any runtime load it; anywhere but Service Studio it returns at once,
   and the bridge's assembly is never loaded.
-- **Opt out** for one launch with `SSBRIDGE_DISABLE=1`, or for good with `bridge/scripts/uninstall.sh`.
+- **Opt out** for one launch with `SSBRIDGE_DISABLE=1`, or for good with `bridge/scripts/uninstall.sh`
+  (`uninstall.ps1` on Windows).
 
 ## Known limitations
 
@@ -137,19 +138,62 @@ yours is older.
 **Service Studio updates** don't affect it. An update replaces the app; the hook, its
 configuration and the login item live in your home folder.
 
-**Windows** isn't scripted yet. The same DLLs work: set `DOTNET_STARTUP_HOOKS` to the path of
-`ServiceStudioBridge.Hook.dll` once with `setx` (Windows keeps user variables, so no login item is needed). Its files go in
-`%LOCALAPPDATA%\ServiceStudioBridge\`.
+## Install (Windows)
+
+Needs the .NET SDK 10, and Windows PowerShell 5.1 or PowerShell 7. No package and no admin
+rights: everything goes in `%LOCALAPPDATA%\ServiceStudioBridge\`. From the repository root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File bridge\scripts\install.ps1
+```
+
+The script:
+
+- builds the hook and the bridge into `bin\`, with a `VERSION` file;
+- writes `config.json` (just the port; `-Port` changes it, and refuses 41800-41860 and the
+  ranges Windows reserves, which `netsh interface ipv4 show excludedportrange protocol=tcp`
+  lists), a `token` only you can read, and `headers.cmd`;
+- appends the hook to your user `DOTNET_STARTUP_HOOKS` variable and keeps any hook already
+  there. Windows keeps user variables, so nothing runs at login. Programs started from then on
+  get it, Service Studio from the Start menu included; programs already running, terminals
+  included, don't. A user variable hides a machine-wide one of the same name, so when there's a
+  machine-wide `DOTNET_STARTUP_HOOKS`, the first install copies its hooks into yours.
+
+Then quit and reopen Service Studio from the Start menu, and register the bridge with Claude Code
+as the script says: with `claude mcp add-json` when `claude` is on `PATH` (it prints the command
+for PowerShell and for Git Bash), otherwise with an entry to add to `mcpServers` in
+`%USERPROFILE%\.claude.json`. Claude Code runs a `headersHelper` with `cmd.exe` on Windows, hence
+`headers.cmd`.
+
+**Updating the bridge:** run the script again from an up-to-date checkout. Every .NET app you
+start loads the hook, and Windows won't overwrite a file a running program has loaded, but it
+will rename one. So the script moves each old file into `stale\` and puts the new one in its
+place at once. Service Studio and the other running programs keep the old files until they
+restart, and the next install deletes them once nothing holds them. If a program has a file open
+in a way that stops even the rename, the script undoes what it did and names the file: close that
+program (signing out and back in closes them all) and run it again. It keeps the token, the port
+and the registration.
+
+**Removing it:** `bridge\scripts\uninstall.ps1` takes the hook out of `DOTNET_STARTUP_HOOKS`
+(other hooks stay; the variable goes when nothing else is left) and deletes the folder, asking
+before it deletes `downloads\` (`-KeepDownloads` or `-DeleteDownloads` answer for it). Files a
+running program still has loaded go to your temporary folder. Then open new terminals: ones open
+before still name the hook, and .NET apps started from them fail until you do.
 
 ## Files
 
-| Path (macOS) | Contents |
+On macOS they're in `~/Library/Application Support/ServiceStudioBridge/`, on Windows in
+`%LOCALAPPDATA%\ServiceStudioBridge\`. `SSBRIDGE_HOME` overrides both, for the bridge and the
+install scripts.
+
+| File | Contents |
 | --- | --- |
-| `~/Library/Application Support/ServiceStudioBridge/config.json` | `port`, read at start |
-| `…/bin/VERSION` | The installed bridge's version |
-| `…/token`, `…/headers.sh` | The bearer token and the helper that sends it |
-| `…/bridge.log` | Start-up and error log |
-| `…/downloads/` | Default folder for `downloadModule` |
+| `config.json` | `port`, read at start |
+| `bin/` | The hook and the bridge, and `VERSION`, the installed bridge's version |
+| `token`, `headers.sh` (macOS) or `headers.cmd` (Windows) | The bearer token and the helper that sends it |
+| `bridge.log` | Start-up and error log |
+| `downloads/` | Default folder for `downloadModule` |
+| `stale/` (Windows) | Old files a running program still had loaded when the bridge was updated |
 
 ## Develop
 
@@ -167,10 +211,23 @@ bridge/tests/servicestudio-check.sh
 
 `smoke.sh` loads the hook into a fake process named `ServiceStudio` and checks the HTTP and MCP
 surface. It also checks that the hook stays out of other processes, and that apps on .NET 8 still
-start with it (skipped when no .NET 8 runtime is installed). `install-roundtrip.sh` runs the install and uninstall scripts against a temporary home
+start with it (skipped when no .NET 8 runtime is installed). `install-roundtrip.sh` (macOS) runs the install and uninstall scripts against a temporary home
 folder with a stand-in `launchctl`. Neither one touches Service Studio or your login environment.
 The layout `layoutFlows` runs is in `src/Layout/`, apart from Service Studio; read
 [`LAYOUT.md`](LAYOUT.md) before changing it.
 `servicestudio-check.sh` loads the installed Service Studio's assemblies, without starting it, and
 checks that `openModule` and `addDependency` still find every Service Studio member they use: run
 it after each Service Studio update.
+
+On Windows, run `smoke.sh` and `servicestudio-check.sh` in Git Bash, with `dotnet` on `PATH`
+(`servicestudio-check.sh` looks in `C:\Program Files\OutSystems\Service Studio 11\Service Studio`
+unless given a folder), and the install roundtrip in PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File bridge\tests\install-roundtrip.ps1
+```
+
+It runs `install.ps1` and `uninstall.ps1` against a temporary home folder, with a file standing in
+for your user `DOTNET_STARTUP_HOOKS` (`SSBRIDGE_TEST_HOOKS_FILE`), and with a stand-in
+`ServiceStudio.exe` holding the installed hook and bridge while it updates and uninstalls. It
+leaves your variables and any installed bridge alone.

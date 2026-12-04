@@ -71,7 +71,7 @@ Every result names the environment it came from (host, name and user).
 - **The bridge gives way.** When an update to the official MCP covers a bridge function, the function is removed from the bridge and listed under *Migrated functions* in [`BRIDGE.md`](servicestudio-mcp-oml/BRIDGE.md). Agents then use the official tool, even when a prompt asks for the bridge one.
 - **Offered when you need it.** Ask for something the bridge covers while it isn't installed, and your agent offers to install it, even where the official docs call the request unsupported. It installs only after you say yes.
 
-**Requirements:** macOS and the .NET 10 SDK (Windows isn't scripted yet). Tested with Service Studio 11.55.97.
+**Requirements:** macOS or Windows, and the .NET 10 SDK. Tested with Service Studio 11.55.97.
 
 **Install**, from a clone of this fork:
 
@@ -79,11 +79,17 @@ Every result names the environment it came from (host, name and user).
 bridge/scripts/install.sh
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File bridge\scripts\install.ps1
+```
+
 Then quit and reopen Service Studio, register the bridge with the command the script prints, and start a new agent session.
 
 **Update** by running the same script again from an up-to-date clone, then quitting and reopening Service Studio and starting a new agent session. It keeps your token, port and registration. Agents check the installed bridge's version against [`BRIDGE.md`](servicestudio-mcp-oml/BRIDGE.md) and offer the update when it's out of date.
 
-**Safety:** it never saves or publishes: what it changes (a module it opens, a dependency it adds) stays unsaved in Service Studio for you to keep or undo. It doesn't delete modules or applications; the tools that change the server (`uploadModules`, `createApplication`, `updateApplication`, `moveModule`) are for when you ask. It listens on `127.0.0.1` only and requires a token that only you can read. Other .NET apps never load it. Opt out for one launch with `SSBRIDGE_DISABLE=1`, or remove it with `bridge/scripts/uninstall.sh`.
+**Safety:** it never saves or publishes: what it changes (a module it opens, a dependency it adds) stays unsaved in Service Studio for you to keep or undo. It doesn't delete modules or applications; the tools that change the server (`uploadModules`, `createApplication`, `updateApplication`, `moveModule`) are for when you ask. It listens on `127.0.0.1` only and requires a token that only you can read. Other .NET apps never load it. Opt out for one launch with `SSBRIDGE_DISABLE=1`, or remove it with `bridge/scripts/uninstall.sh` (`uninstall.ps1` on Windows).
 
 More: [`servicestudio-mcp-oml/BRIDGE.md`](servicestudio-mcp-oml/BRIDGE.md) has the rules agents follow and how this fork is maintained; [`bridge/README.md`](bridge/README.md) covers how the bridge works, its safety, and its tests.
 

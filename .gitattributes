@@ -1,0 +1,3 @@
+# The bridge's shell scripts run in Git Bash on Windows too, which stops at a CR: keep them LF
+# whatever core.autocrlf says.
+bridge/**/*.sh text eol=lf
