@@ -2,27 +2,34 @@
     Shared by install.ps1 and uninstall.ps1, which dot-source it: functions only.
 
     Apps from the Microsoft Store and other MSIX packages (the Claude desktop app is one) run in a
-    package, and so do the shells and programs they start. Windows keeps the files such a process
-    creates under %LOCALAPPDATA% in the package's private copy
-    (%LOCALAPPDATA%\Packages\<family>\LocalCache\Local\...): processes in the package see them at
-    the path they wrote, everything else sees nothing there. Changes to the user's environment
-    variables aren't redirected. So an install run from inside a package would set
-    DOTNET_STARTUP_HOOKS for every program while the hook it names exists for the package only,
-    and every .NET app started outside it, Service Studio included, would fail to start. Hence:
-    the scripts build inside the package (where the .NET SDK may be the only one there is), then
-    do everything else from a process started outside it.
+    package. Windows keeps the files such an app creates under %LOCALAPPDATA% in the package's
+    private copy (%LOCALAPPDATA%\Packages\<family>\LocalCache\Local\...): the app sees them at the
+    path it wrote, everything else sees nothing there. The shells and programs it starts get the
+    same treatment, even ones with no package identity of their own (GetCurrentPackageFamilyName
+    finds none in a shell Claude Code starts in the Claude desktop app, and its writes are
+    redirected all the same): so the scripts judge by where a file they write lands, not by
+    identity alone. Changes to the user's environment variables aren't redirected. So an install
+    run from such a shell would set DOTNET_STARTUP_HOOKS for every program while the hook it names
+    exists for the package only, and every .NET app started outside it, Service Studio included,
+    would fail to start. Hence: the scripts build there (where the .NET SDK may be the only one
+    there is), then do everything else from a process started outside the package.
 
     Test seams, which bridge\tests\install-roundtrip.ps1 sets (nothing else should):
       SSBRIDGE_TEST_HOOKS_FILE    a file standing in for the user DOTNET_STARTUP_HOOKS, and
                                   <file>.machine for the machine one: tests never change yours.
-      SSBRIDGE_TEST_PACKAGE       a package family name: the scripts act as if they ran in it
-                                  (- for none: as if they ran outside any, wherever they run).
+      SSBRIDGE_TEST_PACKAGE       a package family name: the scripts act as if they ran with that
+                                  package identity (- for none, wherever they run).
+      SSBRIDGE_TEST_REDIRECTED    with no package identity, the scripts act as if Windows still
+                                  redirected their writes under %LOCALAPPDATA%: to that package
+                                  family's private copy, or (*) somewhere processes outside don't
+                                  see and that isn't a package's copy.
       SSBRIDGE_TEST_LOCALAPPDATA  stands in for %LOCALAPPDATA% where the scripts look for
                                   packages' private copies and for the Claude app's claude.exe.
       SSBRIDGE_TEST_STAGING       the folders (;-separated) a packaged install tries to build in.
-      SSBRIDGE_TEST_VIRTUALIZED   -like patterns (;-separated): with SSBRIDGE_TEST_PACKAGE, files
-                                  the scripts write inside the package that match one move to the
-                                  package's private copy, as Windows would keep them there.
+      SSBRIDGE_TEST_VIRTUALIZED   -like patterns (;-separated): with SSBRIDGE_TEST_PACKAGE or
+                                  SSBRIDGE_TEST_REDIRECTED, files the scripts write inside the
+                                  package that match one move away, where processes outside don't
+                                  see them, as Windows would keep them in the package's copy.
 #>
 
 function Fail([int]$Code, [string]$Message) {
@@ -84,12 +91,24 @@ function Test-NamesHook([string]$Value, [string]$Dll) {
 # Puts $Dll in the user DOTNET_STARTUP_HOOKS, after any hook already there. A user variable hides
 # the machine one of the same name, so a new one also carries the machine's hooks. A .NET app whose
 # startup hook is missing doesn't start, so this never names a file that isn't there: it checks
-# first, from the process it runs in (which must be outside any app package), and otherwise leaves
-# the variable as it was and stops.
-function Add-HookEntry([string]$Dll) {
+# first, and otherwise leaves the variable as it was and stops. It checks in this process, and,
+# with -CheckOutside, from a process started outside any app package too: this one's view may be
+# a package's (a process started outside one needs no second check).
+function Add-HookEntry([string]$Dll, [switch]$CheckOutside) {
     $userValue = Get-Hooks 'User'
-    if (-not (Test-Path -LiteralPath $Dll -PathType Leaf)) {
-        $message = "The hook isn't at $Dll, so DOTNET_STARTUP_HOOKS was left as it was."
+    $missing = -not (Test-Path -LiteralPath $Dll -PathType Leaf)
+    $where = ''
+    if (-not $missing -and $CheckOutside) {
+        try { $seen = Test-OutsideSees @($Dll) }
+        catch { Fail 1 "Couldn't check from a process outside this one that the hook is at $Dll ($($_.Exception.Message)), so DOTNET_STARTUP_HOOKS was left as it was." }
+        if ($null -eq $seen) { Fail 1 "Couldn't check from a process outside this one that the hook is at $Dll (no folder both see), so DOTNET_STARTUP_HOOKS was left as it was." }
+        if (-not $seen[0]) {
+            $missing = $true
+            $where = ' for programs outside this shell (Windows keeps what it writes there in an app package''s private copy)'
+        }
+    }
+    if ($missing) {
+        $message = "The hook isn't at $Dll$where, so DOTNET_STARTUP_HOOKS was left as it was."
         if (Test-NamesHook $userValue $Dll) {
             $message += " It names that file already, and .NET apps (Service Studio among them) won't start while it does: run uninstall.ps1 to take it out, or delete the variable (see bridge\README.md, Troubleshooting on Windows)."
         }
@@ -125,7 +144,8 @@ function Remove-HookEntry([string]$Dll) {
 
 # --- App packages ------------------------------------------------------------------------------
 
-# The family name of the app package this process runs in (Claude_pzs8sxrjxfjjc, say), or $null.
+# The family name of the app package this process has the identity of (Claude_pzs8sxrjxfjjc, say),
+# or $null. Not enough on its own: see Get-AppPackage.
 function Get-PackageFamily {
     if ($env:SSBRIDGE_TEST_PACKAGE -eq '-') { return $null }
     if ($env:SSBRIDGE_TEST_PACKAGE) { return $env:SSBRIDGE_TEST_PACKAGE }
@@ -141,6 +161,44 @@ function Get-PackageFamily {
     return $name.ToString()
 }
 
+# Whether Windows keeps what this process writes under %LOCALAPPDATA% from processes outside it:
+# the package family whose private copy gets it ('an unidentified app package' when it lands
+# elsewhere), or $null when it doesn't. By package identity first; without one, by writing a file
+# there and looking where it lands: in a package's private copy, or not where a process started
+# outside sees it. -NoOutsideCheck skips that last look (for a process started outside already).
+# Throws when it can't tell.
+function Get-AppPackage([switch]$NoOutsideCheck) {
+    $family = Get-PackageFamily
+    if ($family) { return $family }
+    $local = Get-LocalAppData
+    $name = 'ssbridge-probe-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $probe = Join-Path $local $name
+    $written = $probe
+    if ($env:SSBRIDGE_TEST_REDIRECTED) {
+        $written = if ($env:SSBRIDGE_TEST_REDIRECTED -eq '*') { Join-Path $local ".redirected\$name" } else { Join-Path $local "Packages\$env:SSBRIDGE_TEST_REDIRECTED\LocalCache\Local\$name" }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $written) -Force | Out-Null
+    }
+    $packages = Join-Path $local 'Packages'
+    $copies = @()
+    try {
+        [IO.File]::WriteAllText($written, $name)
+        if (Test-Path -LiteralPath $packages) {
+            $copies = @(Get-ChildItem -LiteralPath $packages -Directory -Force -ErrorAction SilentlyContinue |
+                Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "LocalCache\Local\$name") })
+        }
+        if ($copies.Count -gt 0) { return $copies[0].Name }
+        if ($NoOutsideCheck) { return $null }
+        $seen = Test-OutsideSees @($probe)
+        if ($null -eq $seen) { throw "a process outside this one sees none of the folders it was given" }
+        if (-not $seen[0]) { return 'an unidentified app package' }
+        return $null
+    }
+    finally {
+        Remove-Item -LiteralPath $written -Force -ErrorAction SilentlyContinue
+        foreach ($copy in $copies) { Remove-Item -LiteralPath (Join-Path $copy.FullName "LocalCache\Local\$name") -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 # The private copies packaged apps have of $Path: the files they created there, which only they see.
 function Get-VirtualCopies([string]$Path) {
     $local = Get-LocalAppData
@@ -153,12 +211,13 @@ function Get-VirtualCopies([string]$Path) {
         Where-Object { Test-Path -LiteralPath $_ })
 }
 
-# Test seam (SSBRIDGE_TEST_VIRTUALIZED): moves the files under $Folder that match a pattern to the
-# simulated package's private copy, where the outside doesn't see them.
+# Test seam (SSBRIDGE_TEST_VIRTUALIZED): moves the files under $Folder that match a pattern away,
+# where the outside doesn't see them, as Windows keeps them in the simulated package's copy.
 function Hide-FromOutside([string]$Folder) {
-    if (-not $env:SSBRIDGE_TEST_PACKAGE -or $env:SSBRIDGE_TEST_PACKAGE -eq '-' -or -not $env:SSBRIDGE_TEST_VIRTUALIZED) { return }
+    $simulated = ($env:SSBRIDGE_TEST_PACKAGE -and $env:SSBRIDGE_TEST_PACKAGE -ne '-') -or $env:SSBRIDGE_TEST_REDIRECTED
+    if (-not $simulated -or -not $env:SSBRIDGE_TEST_VIRTUALIZED) { return }
     $patterns = Split-List $env:SSBRIDGE_TEST_VIRTUALIZED
-    $store = Join-Path (Get-LocalAppData) "Packages\$env:SSBRIDGE_TEST_PACKAGE\LocalCache\Local\hidden"
+    $store = Join-Path (Get-LocalAppData) '.hidden-from-outside'
     foreach ($file in @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -File)) {
         if (@($patterns | Where-Object { $file.FullName -like $_ }).Count -eq 0) { continue }
         New-Item -ItemType Directory -Path $store -Force | Out-Null
@@ -196,10 +255,12 @@ function Wait-Outside([int]$Id, [string]$Done, [int]$Seconds) {
     return $false
 }
 
-# A new folder that this process and processes outside its package both see, for a packaged run
-# to hand files over in: one in %TEMP%, or else in the user's profile. Checked, not assumed: a file
-# written here in each candidate, a process outside says which it sees. $null if none.
-function New-SharedFolder {
+# Asks a process started outside any app package which of $Paths it sees, through a new folder
+# both this process and it see: one in %TEMP%, or else in the user's profile. Checked, not
+# assumed: a file written here in each candidate folder, the process outside answers in the ones
+# it sees. Returns the folder ($null if none) and, per path, whether it sees it ($null if no folder).
+function Invoke-OutsideProbe([string[]]$Paths) {
+    $result = [pscustomobject]@{ Shared = $null; Seen = $null }
     $roots = if ($env:SSBRIDGE_TEST_STAGING) { Split-List $env:SSBRIDGE_TEST_STAGING } else { @([IO.Path]::GetTempPath(), $env:USERPROFILE) }
     $name = 'ssbridge-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
     $candidates = @()
@@ -213,21 +274,35 @@ function New-SharedFolder {
         }
         catch { }
     }
-    if ($candidates.Count -eq 0) { return $null }
-    $code = @($candidates | ForEach-Object {
+    if ($candidates.Count -eq 0) { return $result }
+    $tests = @($Paths | ForEach-Object { "`$(try { if (Test-Path -LiteralPath $(Quote-Literal $_)) { '1' } else { '0' } } catch { '0' })" }) -join ', '
+    $code = @("`$answers = [string[]]@($tests)") + @($candidates | ForEach-Object {
         $probe = Quote-Literal (Join-Path $_ 'probe')
-        "if ((Test-Path -LiteralPath $probe) -and [IO.File]::ReadAllText($probe) -eq $(Quote-Literal $name)) { [IO.File]::WriteAllText($(Quote-Literal (Join-Path $_ 'seen')), 'yes') }"
+        "if ((Test-Path -LiteralPath $probe) -and [IO.File]::ReadAllText($probe) -eq $(Quote-Literal $name)) { [IO.File]::WriteAllLines($(Quote-Literal (Join-Path $_ 'seen')), `$answers) }"
     }) -join "`n"
     $finished = Wait-Outside (Start-Outside $code) $null 120
-    $chosen = $null
     foreach ($folder in $candidates) {
-        if ($finished -and -not $chosen -and (Test-Path -LiteralPath (Join-Path $folder 'seen'))) {
-            $chosen = $folder
-            Remove-Item -LiteralPath (Join-Path $folder 'probe'), (Join-Path $folder 'seen') -Force
+        $seen = Join-Path $folder 'seen'
+        if ($finished -and -not $result.Shared -and (Test-Path -LiteralPath $seen)) {
+            $result.Shared = $folder
+            $result.Seen = @([IO.File]::ReadAllLines($seen) | ForEach-Object { $_ -eq '1' })
+            Remove-Item -LiteralPath (Join-Path $folder 'probe'), $seen -Force
         }
         else { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
     }
-    return $chosen
+    return $result
+}
+
+# A new folder that this process and processes outside its package both see, for a packaged run
+# to hand files over in (see Invoke-OutsideProbe). $null if none.
+function New-SharedFolder { return (Invoke-OutsideProbe @()).Shared }
+
+# Whether a process started outside any app package sees each of $Paths ($null if it can't be asked).
+function Test-OutsideSees([string[]]$Paths) {
+    $probe = Invoke-OutsideProbe $Paths
+    if ($probe.Shared) { Remove-Item -LiteralPath $probe.Shared -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($null -eq $probe.Seen) { return $null }
+    return , [bool[]]$probe.Seen
 }
 
 # Runs $Script with Windows PowerShell in a process outside the package, with $Environment (it

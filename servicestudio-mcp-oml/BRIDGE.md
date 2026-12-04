@@ -466,7 +466,7 @@ Windows, and the .NET 10 SDK. Its folder (the bridge's folder below) is
 `~/Library/Application Support/ServiceStudioBridge` on macOS and
 `%LOCALAPPDATA%\ServiceStudioBridge` on Windows.
 
-**Current version: 0.26.1.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.26.2.** An installed bridge reports its version in `status` (`Bridge`) and
 in `bin/VERSION` in the bridge's folder. An install without that file is older than 0.2.0.
 
 Installing the skill doesn't install the bridge: the skill installer copies only this folder.
@@ -541,12 +541,14 @@ rule 6 finds the installed bridge out of date:
    to add, rather than editing the file yourself. If a step fails, show the user its output and
    stop.
 
-   **In the Claude desktop app on Windows**, your shell runs inside the app's package, where
-   Windows keeps files you create under `%LOCALAPPDATA%` from every program outside the app,
-   Service Studio included, while environment variables you change reach them all. Run
-   `install.ps1` (and `uninstall.ps1`) all the same: it detects the package, builds inside it,
-   installs from a process it starts outside it, and puts the hook in `DOTNET_STARTUP_HOOKS` only
-   once that process sees it in place. Never install by hand around it (copying the bridge's
+   **In the Claude desktop app on Windows**, Windows may keep the files your shell creates under
+   `%LOCALAPPDATA%` in the app's private copy, out of sight of every program outside the app,
+   Service Studio included, while environment variables you change reach them all. That happens
+   even when your shell has no package identity of its own, so don't judge by that. Run
+   `install.ps1` (and `uninstall.ps1`) all the same: it checks where a file it writes lands, and
+   if it's redirected, builds there and installs from a process it starts outside the app. Either
+   way it puts the hook in `DOTNET_STARTUP_HOOKS` only once a process outside the app sees it in
+   place. Never install by hand around it (copying the bridge's
    files, or setting `DOTNET_STARTUP_HOOKS` yourself): a variable naming a hook that programs
    outside the app don't see stops every .NET app, Service Studio included, from starting
    ([`bridge/README.md`](../bridge/README.md) § Troubleshooting on Windows). If it fails, show the

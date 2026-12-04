@@ -13,10 +13,12 @@
     program holds them; and a stand-in claude.exe, where the Claude desktop app keeps its own, to
     check the registration commands the installer prints and runs.
 
-    Then it runs them as if from inside an app package, as a shell the Claude desktop app starts
-    is (SSBRIDGE_TEST_PACKAGE and the other seams common.ps1 lists): the scripts hand everything
-    but the build to a process they start outside the package, and some of what they write inside
-    stays hidden from it, as Windows would keep it in the package's private copy.
+    Then it runs them as if from inside an app package (SSBRIDGE_TEST_PACKAGE and the other seams
+    common.ps1 lists): the scripts hand everything but the build to a process they start outside
+    the package, and some of what they write inside stays hidden from it, as Windows would keep it
+    in the package's private copy. And as if from a shell with no package identity whose writes
+    Windows redirects all the same (SSBRIDGE_TEST_REDIRECTED), as a shell Claude Code starts in the
+    Claude desktop app can be.
 
     Windows PowerShell 5.1 or PowerShell 7 runs the scripts with itself. Needs the .NET SDK 10. It
     can run from a terminal or from inside an app package (an agent in the Claude desktop app).
@@ -30,14 +32,15 @@ $shell = (Get-Process -Id $PID).Path
 . (Join-Path $scripts 'common.ps1')
 
 $savedVariables = @{}
-foreach ($name in 'SSBRIDGE_HOME', 'SSBRIDGE_TEST_HOOKS_FILE', 'SSBRIDGE_TEST_PACKAGE', 'SSBRIDGE_TEST_LOCALAPPDATA',
+foreach ($name in 'SSBRIDGE_HOME', 'SSBRIDGE_TEST_HOOKS_FILE', 'SSBRIDGE_TEST_PACKAGE', 'SSBRIDGE_TEST_REDIRECTED', 'SSBRIDGE_TEST_LOCALAPPDATA',
     'SSBRIDGE_TEST_STAGING', 'SSBRIDGE_TEST_VIRTUALIZED', 'SSBRIDGE_TEST_CLAUDE_LOG', 'PATH') {
     $savedVariables[$name] = [Environment]::GetEnvironmentVariable($name)
     if ($name -ne 'PATH') { [Environment]::SetEnvironmentVariable($name, $null) }
 }
 
-# Run from inside an app package, this test's own files must be where processes outside it see them.
-$realPackage = Get-PackageFamily
+# Run from inside an app package (or a shell whose writes Windows redirects to one's private copy,
+# package identity or not), this test's own files must be where processes outside it see them.
+$realPackage = Get-AppPackage
 $work = $null
 if ($realPackage) {
     $work = New-SharedFolder
@@ -219,6 +222,14 @@ $realHooks = [Environment]::GetEnvironmentVariable('DOTNET_STARTUP_HOOKS', 'User
 $realInstall = Fingerprint-RealInstall
 
 try {
+    # The scripts' own detection, here, as they'd run: package identity, then where a file lands.
+    Check "package detection runs" 0 (Invoke-Code '$found = Get-AppPackage; if ($found) { "package: $found" } else { "package: none" }')
+    if ($realPackage) {
+        Write-Output "info this runs where Windows redirects writes to an app package's private copy: $realPackage"
+        Check "package detection finds it" "package: $realPackage" $lastOutput.Trim()
+    }
+    else { Check "package detection says this shell's writes aren't redirected" 'package: none' $lastOutput.Trim() }
+
     $env:SSBRIDGE_HOME = $support
     $env:SSBRIDGE_TEST_HOOKS_FILE = $hooksFile
     $env:SSBRIDGE_TEST_LOCALAPPDATA = $local
@@ -228,13 +239,8 @@ try {
     New-FakeClaude
     [IO.File]::WriteAllText($hooksFile, $other)   # another hook already set, as on a real machine
 
-    # The scripts' own package detection, then outside any package (forced, wherever this runs).
-    Check "package detection runs" 0 (Invoke-Code '$found = Get-PackageFamily; if ($found) { "package: $found" } else { "package: none" }')
-    if ($realPackage) {
-        Write-Output "info this runs inside the app package $realPackage"
-        Check "package detection finds it" "package: $realPackage" $lastOutput.Trim()
-    }
-    else { Check "package detection says this isn't in a package" 'package: none' $lastOutput.Trim() }
+    # From here on, no package identity; the files the scripts write land in this test's folder,
+    # which processes outside see.
     $env:SSBRIDGE_TEST_PACKAGE = '-'
 
     Check "refuses a port next to Service Studio's MCP" 2 (Invoke-Script 'install.ps1' @('-Port', '41821'))
@@ -363,6 +369,19 @@ try {
     Check "nor keep one" 1 (Invoke-Code "Add-HookEntry $(Quote-Literal $missing)")
     Check "and says .NET apps won't start while the variable names it" yes (YesNo ($lastOutput -match "won't start while it does"))
     Check "leaving the variable as it was" "$other;$missing" (Read-Text $hooksFile)
+    # One this shell sees and processes outside it don't (a PowerShell drive exists in this process
+    # only, as a package's private copy shows to its own processes only).
+    $view = Join-Path $work 'view'
+    New-Item -ItemType Directory -Path $view -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $view 'ServiceStudioBridge.Hook.dll'), 'x')
+    [IO.File]::WriteAllText($hooksFile, $other)
+    Check "nor add one only this shell sees, checking from outside" 1 (Invoke-Code "New-PSDrive -Name ssbview -PSProvider FileSystem -Root $(Quote-Literal $view) | Out-Null; Add-HookEntry 'ssbview:\ServiceStudioBridge.Hook.dll' -CheckOutside")
+    Check "and says programs outside don't see it" yes (YesNo ($lastOutput -match 'for programs outside this shell'))
+    Check "leaving the variable as it was" $other (Read-Text $hooksFile)
+    $seenFile = Join-Path $view 'ServiceStudioBridge.Hook.dll'
+    Check "but adds one programs outside see too" 0 (Invoke-Code "Add-HookEntry $(Quote-Literal $seenFile) -CheckOutside")
+    Check "to the variable" "$other;$seenFile" (Read-Text $hooksFile)
+    [IO.File]::WriteAllText($hooksFile, $other)
 
     # --- From inside an app package (simulated) -----------------------------------------------
     # As an earlier install from inside the Claude app left it: the variable names the hook, which
@@ -448,6 +467,37 @@ try {
     Check "packaged: uninstall -DeleteDownloads succeeds" 0 (Invoke-Script 'uninstall.ps1' @('-DeleteDownloads'))
     Check "packaged: install folder gone" no (YesNo (Test-Path -LiteralPath $support))
     Check "packaged: and leaves no folder behind" '|' "$(Names $stage1)|$(Names $stage2)"
+
+    # --- No package identity, writes redirected all the same (simulated) ------------------------
+    # A shell Claude Code starts in the Claude desktop app: GetCurrentPackageFamilyName finds no
+    # package, and what it writes under %LOCALAPPDATA% still lands in the app's private copy.
+    $env:SSBRIDGE_TEST_PACKAGE = '-'
+    $env:SSBRIDGE_TEST_REDIRECTED = $package
+    Check "no identity: detection finds the package its writes land in" 0 (Invoke-Code '$found = Get-AppPackage; if ($found) { "package: $found" } else { "package: none" }')
+    Check "no identity: and names it" "package: $package" $lastOutput.Trim()
+    $env:SSBRIDGE_TEST_REDIRECTED = '*'
+    Check "no identity, writes landing where the outside doesn't see them: detection runs" 0 (Invoke-Code '$found = Get-AppPackage; if ($found) { "package: $found" } else { "package: none" }')
+    Check "no identity: and says so" 'package: an unidentified app package' $lastOutput.Trim()
+    $probes = @(Get-ChildItem -LiteralPath $local -Recurse -Force -File -Filter 'ssbridge-probe-*')
+    Check "no identity: detection leaves no file behind" 0 $probes.Count
+    $env:SSBRIDGE_TEST_REDIRECTED = $package
+
+    # From the state an install from such a shell left before: the variable names a hook that
+    # exists only in the package's private copy.
+    New-Item -ItemType Directory -Path (Join-Path $virtual 'bin') -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $virtual 'bin\ServiceStudioBridge.Hook.dll'), 'old')
+    [IO.File]::WriteAllText($hooksFile, "$other;$dll")
+    Check "no identity: install succeeds" 0 (Invoke-Script 'install.ps1')
+    Check "no identity: installs from a process outside the package" yes (YesNo ($lastOutput -match 'installing from a process outside the package'))
+    Check "no identity: the hook is where the variable says" yes (YesNo (Test-Path -LiteralPath $dll -PathType Leaf))
+    Check "no identity: token readable by the user only" yes (& $userOnly)
+    Check "no identity: variable names the hook once" "$other;$dll" (Read-Text $hooksFile)
+    Check "no identity: the package's old private copy is deleted" no (YesNo (Test-Path -LiteralPath $virtual))
+    Check "no identity: uninstall succeeds" 0 (Invoke-Script 'uninstall.ps1' @('-DeleteDownloads'))
+    Check "no identity: uninstalls from a process outside the package" yes (YesNo ($lastOutput -match 'uninstalling from a process outside the package'))
+    Check "no identity: variable keeps only the other hook" $other (Read-Text $hooksFile)
+    Check "no identity: install folder gone" no (YesNo (Test-Path -LiteralPath $support))
+    Check "no identity: and leaves no folder behind" '|' "$(Names $stage1)|$(Names $stage2)"
 }
 finally {
     Stop-FakeStudio

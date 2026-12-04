@@ -291,8 +291,9 @@ echo {"Authorization":"Bearer %token%"}
         if ($gone.Remaining.Count -gt 0) { Write-Output "Warning: couldn't delete all of $copy, an app package's private copy of the bridge's folder: a program in that package has its files open." }
     }
 
-    # f. Last, the hook in DOTNET_STARTUP_HOOKS, once it's there.
-    Add-HookEntry $dll
+    # f. Last, the hook in DOTNET_STARTUP_HOOKS, once it's there for every program: checked from a
+    #    process started outside any app package too, unless this is one.
+    Add-HookEntry $dll -CheckOutside:(-not $Staged)
 
     Write-Output "Installed Service Studio MCP Bridge $version."
     Write-Output "  Hook:   $dll"
@@ -351,13 +352,16 @@ if ($portGiven) {
 
 # The second half of a packaged run, in the process started outside the package.
 if ($Staged) {
-    if (Get-PackageFamily) { Fail 1 "-Staged is for the installer's own use, outside any app package." }
+    if (Get-AppPackage -NoOutsideCheck) { Fail 1 "-Staged is for the installer's own use, outside any app package." }
     Install-Files (Join-Path $Staged 'bin') (Join-Path $Staged 'manifest.txt')
     [IO.File]::WriteAllText((Join-Path $Staged 'installed'), "$installedPort")
     exit 0
 }
 
-$package = Get-PackageFamily
+# Package identity doesn't settle it: a shell the Claude desktop app starts may have none, and
+# Windows redirects its writes all the same. Get-AppPackage looks where a file it writes lands.
+try { $package = Get-AppPackage }
+catch { Fail 1 "Couldn't tell whether Windows keeps what this shell writes under %LOCALAPPDATA% from other programs ($($_.Exception.Message)). Nothing was changed." }
 if (-not $package) { Resolve-Port | Out-Null }
 $dotnet = Find-Dotnet
 if (-not $dotnet) { Fail 1 "Building the hook needs the .NET SDK 10 (https://dot.net)." }
@@ -365,7 +369,7 @@ if (-not $dotnet) { Fail 1 "Building the hook needs the .NET SDK 10 (https://dot
 if ($package) {
     # 1. Inside an app package: build in a folder a process outside the package sees too, and
     #    install from one.
-    Write-Output "Running inside the app package $package, where Windows would keep what this writes under %LOCALAPPDATA% from Service Studio: building here, installing from a process outside the package."
+    Write-Output "Windows keeps what this shell writes under %LOCALAPPDATA% in an app package's private copy ($package), out of Service Studio's sight: building here, installing from a process outside the package."
     try { $shared = New-SharedFolder }
     catch { Fail 1 "Couldn't start a process outside the app package ($($_.Exception.Message)). Run this from a terminal outside the app instead (it needs the .NET SDK 10 there)." }
     if (-not $shared) { Fail 1 "Found no folder that both this app package's processes and the ones outside it see (tried %TEMP% and your user folder). Nothing was changed. Run this from a terminal outside the app instead (it needs the .NET SDK 10 there)." }

@@ -65,12 +65,14 @@ elseif (-not $DeleteDownloads -and (Test-Path -LiteralPath $downloads) -and (Get
 }
 
 if ($Outside) {
-    if (Get-PackageFamily) { Fail 1 "-Outside is for the uninstaller's own use, outside any app package." }
+    if (Get-AppPackage -NoOutsideCheck) { Fail 1 "-Outside is for the uninstaller's own use, outside any app package." }
 }
 else {
-    $package = Get-PackageFamily
+    # Package identity doesn't settle it: see install.ps1.
+    try { $package = Get-AppPackage }
+    catch { Fail 1 "Couldn't tell whether Windows keeps what this shell writes under %LOCALAPPDATA% from other programs ($($_.Exception.Message)). Nothing was changed." }
     if ($package) {
-        Write-Output "Running inside the app package $package, where Windows would delete only the package's view of the bridge's files: uninstalling from a process outside the package."
+        Write-Output "Windows keeps what this shell writes under %LOCALAPPDATA% in an app package's private copy ($package), and would delete only that copy's files: uninstalling from a process outside the package."
         try { $shared = New-SharedFolder }
         catch { Fail 1 "Couldn't start a process outside the app package ($($_.Exception.Message)). Nothing was changed. Run this from a terminal outside the app instead." }
         if (-not $shared) { Fail 1 "Found no folder that both this app package's processes and the ones outside it see (tried %TEMP% and your user folder). Nothing was changed. Run this from a terminal outside the app instead." }

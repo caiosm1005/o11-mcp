@@ -169,18 +169,23 @@ newest). `-Register` runs it for you, replacing an earlier registration. Only wh
 `claude` at all does it print the entry to add to `mcpServers` in `%USERPROFILE%\.claude.json`.
 Claude Code runs a `headersHelper` with `cmd.exe` on Windows, hence `headers.cmd`.
 
-**From the Claude desktop app** (an agent's shell, say), the script works the same, though it
-runs inside the app's package: the app is an MSIX package, and the shells it starts inherit it.
-Windows keeps the files such a process creates under `%LOCALAPPDATA%` in the package's private
-copy (`%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Local\…`), which no program outside the
-app sees, while it changes your environment variables for every program. So the script notices
-the package (`GetCurrentPackageFamilyName`), builds there (an SDK an agent installed from the app
-may exist only there), and does everything else from a process it starts outside the package
-through WMI (`Win32_Process.Create`), in Windows PowerShell, which `DOTNET_STARTUP_HOOKS` doesn't
-reach. The build goes in a folder both sides see, `%TEMP%` or else your user folder, checked
-rather than assumed; the process outside checks every built file before it changes anything. The
-script also deletes any private copy of the bridge's folder an app package kept (an install from
-inside the app before 0.26.1 left one). `uninstall.ps1` works the same way.
+**From the Claude desktop app** (an agent's shell, say), the script works the same. The app is an
+MSIX package, and Windows keeps the files the shells it starts create under `%LOCALAPPDATA%` in
+the package's private copy (`%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Local\…`), which no
+program outside the app sees, while their changes to your environment variables reach every
+program. Package identity alone doesn't settle whether a shell is affected: a shell Claude Code
+starts in the app can have none (`GetCurrentPackageFamilyName` finds no package) and still have
+its writes redirected. So the script judges by the effect: it writes a file under
+`%LOCALAPPDATA%` and looks where it lands, in a package's private copy or not where a process
+started outside the app sees it. If redirected, it builds there (an SDK an agent installed from
+the app may exist only there), and does everything else from a process it starts outside the
+package through WMI (`Win32_Process.Create`), in Windows PowerShell, which `DOTNET_STARTUP_HOOKS`
+doesn't reach. The build goes in a folder both sides see, `%TEMP%` or else your user folder,
+checked rather than assumed; the process outside checks every built file before it changes
+anything. Either way, before it names the hook in `DOTNET_STARTUP_HOOKS`, a process started
+outside the app checks that it's there. The script also deletes any private copy of the bridge's
+folder an app package kept (an install from inside the app before 0.26.2 could leave one).
+`uninstall.ps1` works the same way.
 
 **Updating the bridge:** run the script again from an up-to-date checkout. Every .NET app you
 start loads the hook, and Windows won't overwrite a file a running program has loaded, but it
@@ -211,7 +216,7 @@ Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET R
 ```
 
 Your user `DOTNET_STARTUP_HOOKS` names a hook that isn't there: the path it gives doesn't exist
-for programs outside the Claude desktop app, say, because an install before 0.26.1 ran from inside
+for programs outside the Claude desktop app, say, because an install before 0.26.2 ran from inside
 it. Clear the variable, in Windows PowerShell (`powershell`, not `pwsh`, which is a .NET app and
 fails the same way):
 
