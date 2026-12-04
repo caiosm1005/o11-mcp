@@ -466,7 +466,7 @@ Windows, and the .NET 10 SDK. Its folder (the bridge's folder below) is
 `~/Library/Application Support/ServiceStudioBridge` on macOS and
 `%LOCALAPPDATA%\ServiceStudioBridge` on Windows.
 
-**Current version: 0.26.0.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.26.1.** An installed bridge reports its version in `status` (`Bridge`) and
 in `bin/VERSION` in the bridge's folder. An install without that file is older than 0.2.0.
 
 Installing the skill doesn't install the bridge: the skill installer copies only this folder.
@@ -480,7 +480,7 @@ git clone --depth 1 https://github.com/caiosm1005/o11-mcp.git
 o11-mcp/bridge/scripts/install.sh
 ```
 
-On Windows, in PowerShell or Git Bash:
+On Windows, in PowerShell or Git Bash (a shell of the Claude desktop app's too):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File o11-mcp/bridge/scripts/install.ps1
@@ -493,10 +493,12 @@ Then:
 1. **Quit and reopen Service Studio** from the Dock or Finder, or the Start menu on Windows (not
    from a terminal that was open before the install), so it loads the bridge.
 2. **Register the bridge with your agent**, once. For Claude Code, run the command the installer
-   prints (`claude mcp add-json --scope user servicestudio-bridge …`; on Windows it prints one
-   for PowerShell and one for Git Bash, or, when `claude` isn't on `PATH`, the entry to add to
-   `.claude.json`). Other agents: add an HTTP MCP server at `http://127.0.0.1:48720/mcp` that
-   sends the header `headers.sh` (Windows: `headers.cmd`) in the bridge's folder prints.
+   prints (`claude mcp add-json --scope user servicestudio-bridge …`). On Windows it's a
+   PowerShell command, for the `claude` on `PATH` or else the Claude desktop app's own
+   `claude.exe`, and `install.ps1 -Register` runs it; only when it finds no `claude` at all does
+   it print the entry to add to `.claude.json`. Other agents: add an HTTP MCP server at
+   `http://127.0.0.1:48720/mcp` that sends the header `headers.sh` (Windows: `headers.cmd`) in
+   the bridge's folder prints.
 3. **Start a new agent session.** The bridge's tools appear only in sessions started after it's
    registered.
 
@@ -533,10 +535,22 @@ rule 6 finds the installed bridge out of date:
    `powershell -NoProfile -ExecutionPolicy Bypass -File bridge/scripts/install.ps1`) from the checkout of the fork
    your project already holds (a Git submodule, say), at the commit it's on, so the bridge
    installed is the one this file describes; only without one, clone the fork into a temporary
-   folder and run it from there. Then run the registration command it prints (not when updating
-   a bridge your agent already lists); on Windows, the one for the shell you run it in. When it
-   prints an entry for `.claude.json` instead (`claude` isn't on `PATH`), show it to the user to
-   add, rather than editing the file yourself. If a step fails, show the user its output and stop.
+   folder and run it from there. Then register the bridge (not when updating a bridge your agent
+   already lists): run the command it prints, or on Windows pass `-Register` to `install.ps1`.
+   When it prints an entry for `.claude.json` instead (it found no `claude`), show it to the user
+   to add, rather than editing the file yourself. If a step fails, show the user its output and
+   stop.
+
+   **In the Claude desktop app on Windows**, your shell runs inside the app's package, where
+   Windows keeps files you create under `%LOCALAPPDATA%` from every program outside the app,
+   Service Studio included, while environment variables you change reach them all. Run
+   `install.ps1` (and `uninstall.ps1`) all the same: it detects the package, builds inside it,
+   installs from a process it starts outside it, and puts the hook in `DOTNET_STARTUP_HOOKS` only
+   once that process sees it in place. Never install by hand around it (copying the bridge's
+   files, or setting `DOTNET_STARTUP_HOOKS` yourself): a variable naming a hook that programs
+   outside the app don't see stops every .NET app, Service Studio included, from starting
+   ([`bridge/README.md`](../bridge/README.md) § Troubleshooting on Windows). If it fails, show the
+   user its output and stop.
 5. **Hand over:** ask the user to quit and reopen Service Studio and to start a new session.
    Don't restart Service Studio yourself.
 6. **Declined?** Carry on without the bridge (or with the installed one, for an update), and

@@ -153,17 +153,34 @@ The script:
 - writes `config.json` (just the port; `-Port` changes it, and refuses 41800-41860 and the
   ranges Windows reserves, which `netsh interface ipv4 show excludedportrange protocol=tcp`
   lists), a `token` only you can read, and `headers.cmd`;
-- appends the hook to your user `DOTNET_STARTUP_HOOKS` variable and keeps any hook already
-  there. Windows keeps user variables, so nothing runs at login. Programs started from then on
-  get it, Service Studio from the Start menu included; programs already running, terminals
-  included, don't. A user variable hides a machine-wide one of the same name, so when there's a
-  machine-wide `DOTNET_STARTUP_HOOKS`, the first install copies its hooks into yours.
+- last, once the hook is in place, appends it to your user `DOTNET_STARTUP_HOOKS` variable and
+  keeps any hook already there. It never names a file that isn't there: a .NET app whose startup
+  hook is missing doesn't start. Windows keeps user variables, so nothing runs at login.
+  Programs started from then on get it, Service Studio from the Start menu included; programs
+  already running, terminals included, don't. A user variable hides a machine-wide one of the
+  same name, so when there's a machine-wide `DOTNET_STARTUP_HOOKS`, the first install copies its
+  hooks into yours.
 
-Then quit and reopen Service Studio from the Start menu, and register the bridge with Claude Code
-as the script says: with `claude mcp add-json` when `claude` is on `PATH` (it prints the command
-for PowerShell and for Git Bash), otherwise with an entry to add to `mcpServers` in
-`%USERPROFILE%\.claude.json`. Claude Code runs a `headersHelper` with `cmd.exe` on Windows, hence
-`headers.cmd`.
+Then quit and reopen Service Studio from the Start menu, and register the bridge with Claude Code:
+the script prints the PowerShell command (`& '…\claude.exe' mcp add-json --scope user
+servicestudio-bridge --% "…"`), for the `claude` on `PATH` or, without one, the Claude desktop
+app's own (`%LOCALAPPDATA%\Claude-Data\claude_<id>\claude-code\<version>\…\claude.exe`, the
+newest). `-Register` runs it for you, replacing an earlier registration. Only when it finds no
+`claude` at all does it print the entry to add to `mcpServers` in `%USERPROFILE%\.claude.json`.
+Claude Code runs a `headersHelper` with `cmd.exe` on Windows, hence `headers.cmd`.
+
+**From the Claude desktop app** (an agent's shell, say), the script works the same, though it
+runs inside the app's package: the app is an MSIX package, and the shells it starts inherit it.
+Windows keeps the files such a process creates under `%LOCALAPPDATA%` in the package's private
+copy (`%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Local\…`), which no program outside the
+app sees, while it changes your environment variables for every program. So the script notices
+the package (`GetCurrentPackageFamilyName`), builds there (an SDK an agent installed from the app
+may exist only there), and does everything else from a process it starts outside the package
+through WMI (`Win32_Process.Create`), in Windows PowerShell, which `DOTNET_STARTUP_HOOKS` doesn't
+reach. The build goes in a folder both sides see, `%TEMP%` or else your user folder, checked
+rather than assumed; the process outside checks every built file before it changes anything. The
+script also deletes any private copy of the bridge's folder an app package kept (an install from
+inside the app before 0.26.1 left one). `uninstall.ps1` works the same way.
 
 **Updating the bridge:** run the script again from an up-to-date checkout. Every .NET app you
 start loads the hook, and Windows won't overwrite a file a running program has loaded, but it
@@ -174,11 +191,38 @@ in a way that stops even the rename, the script undoes what it did and names the
 program (signing out and back in closes them all) and run it again. It keeps the token, the port
 and the registration.
 
-**Removing it:** `bridge\scripts\uninstall.ps1` takes the hook out of `DOTNET_STARTUP_HOOKS`
-(other hooks stay; the variable goes when nothing else is left) and deletes the folder, asking
-before it deletes `downloads\` (`-KeepDownloads` or `-DeleteDownloads` answer for it). Files a
-running program still has loaded go to your temporary folder. Then open new terminals: ones open
-before still name the hook, and .NET apps started from them fail until you do.
+**Removing it:** `bridge\scripts\uninstall.ps1` first takes the hook out of
+`DOTNET_STARTUP_HOOKS` (other hooks stay; the variable goes when nothing else is left), then
+deletes the folder, asking before it deletes `downloads\` (`-KeepDownloads` or `-DeleteDownloads`
+answer for it). If it can't change the variable, it deletes nothing. Files a running program
+still has loaded go to your temporary folder. Then open new terminals: ones open before still
+name the hook, and .NET apps started from them fail until you do.
+
+### Troubleshooting on Windows
+
+**Service Studio (or any .NET app) won't start after installing.** It closes before showing a
+window, or a .NET tool fails at once. The Application log says why: Event Viewer › Windows Logs ›
+Application, source ".NET Runtime", event 1026, "Startup hook assembly
+'…\ServiceStudioBridge.Hook.dll' failed to load", with a `FileNotFoundException`. Or, in
+Windows PowerShell:
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime'; Id = 1026 } -MaxEvents 3 | Format-List TimeCreated, Message
+```
+
+Your user `DOTNET_STARTUP_HOOKS` names a hook that isn't there: the path it gives doesn't exist
+for programs outside the Claude desktop app, say, because an install before 0.26.1 ran from inside
+it. Clear the variable, in Windows PowerShell (`powershell`, not `pwsh`, which is a .NET app and
+fails the same way):
+
+```powershell
+[Environment]::SetEnvironmentVariable('DOTNET_STARTUP_HOOKS', $null, 'User')
+```
+
+If it holds other hooks you want to keep, edit it instead: Start › "Edit environment variables for
+your account", and delete only the entry naming `ServiceStudioBridge.Hook.dll`. Then open Service
+Studio from the Start menu (terminals opened before still have the old value), and install again
+from an up-to-date checkout.
 
 ## Files
 
@@ -228,6 +272,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File bridge\tests\install-roundtr
 ```
 
 It runs `install.ps1` and `uninstall.ps1` against a temporary home folder, with a file standing in
-for your user `DOTNET_STARTUP_HOOKS` (`SSBRIDGE_TEST_HOOKS_FILE`), and with a stand-in
-`ServiceStudio.exe` holding the installed hook and bridge while it updates and uninstalls. It
-leaves your variables and any installed bridge alone.
+for your user `DOTNET_STARTUP_HOOKS` (`SSBRIDGE_TEST_HOOKS_FILE`), a stand-in `ServiceStudio.exe`
+holding the installed hook and bridge while it updates and uninstalls, and a stand-in `claude.exe`
+where the Claude desktop app keeps its own. Then it runs them as if from inside an app package,
+with the seams `scripts\common.ps1` lists: package detection, the process outside, and files
+written inside that the outside doesn't see. It leaves your variables, your Claude Code
+configuration and any installed bridge alone, and runs from a terminal or from inside the Claude
+desktop app.
