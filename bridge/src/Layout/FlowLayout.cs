@@ -369,7 +369,8 @@ namespace ServiceStudioBridge.Layout
                 var col = new int[N]; var row = new int[N]; var placed = new bool[N];
                 var ringed = new bool[N];                            // placed as part of a For Each loop's block
                 var half = new bool[N];                              // a branch of a split If (3b): drawn half a column left of its column
-                var early = new bool[N];                             // a Raise Exception placed aside before every node leading to it (3b)
+                var early = new bool[N];                             // an end placed aside before every node leading to it (3b)
+                var late = new bool[N];                              // an end placed aside after every node leading to it (3b)
                 var free = new int[(N + 2) * (widestGap + 2)];       // per column, the first free half row: a row below its lowest node
                 var top = -ROOT_GAP;                                 // rightmost column used so far
                 var reach = 0;                                       // rightmost column used by the branch being placed
@@ -398,6 +399,29 @@ namespace ServiceStudioBridge.Layout
                     var others = new bool[N]; foreach (var w in outs[u]) if (w != v) Collect(w, others);
                     return order.Count(i => mine[i] && others[i]);
                 }
+                // The main flow from v: its longest path to an end (End, Raise Exception),
+                // over forward connectors and past loops (a For Each goes on by its next
+                // node, not its body); on a tie, to an End before a Raise Exception.
+                // Empty when no path from v reaches an end. Its last node is where the flow
+                // goes on to.
+                List<int> MainPath(int v) {
+                    var len = new int[N]; var end = new int[N]; var next = new int[N]; var done = new bool[N];
+                    void Walk(int x) {
+                        if (done[x]) return;
+                        done[x] = true; end[x] = outs[x].Count == 0 ? x : -1; len[x] = 1; next[x] = -1;
+                        foreach (var y in outs[x]) {
+                            if (back.Contains(x * N + y) || isLoop[x] && y == body[x]) continue;
+                            Walk(y);
+                            if (end[y] < 0) continue;
+                            if (end[x] < 0 || len[y] + 1 > len[x] || len[y] + 1 == len[x] && isRaise[end[x]] && !isRaise[end[y]]) { len[x] = len[y] + 1; end[x] = end[y]; next[x] = y; }
+                        }
+                    }
+                    Walk(v);
+                    var path = new int[0].ToList();
+                    if (end[v] >= 0) for (var x = v; x >= 0; x = next[x]) path.Add(x);
+                    return path;
+                }
+                int MainEnd(int v) { var path = MainPath(v); return path.Count > 0 ? path[path.Count - 1] : -1; }
 
                 // 3a. The shape of a loop: a For Each, or a node a connector loops back
                 //     to (a loop built with an If). The nodes only its cycle leads to
@@ -931,7 +955,7 @@ namespace ServiceStudioBridge.Layout
                     // block, every connector into it comes straight down its column, and
                     // nothing is below it in its column.
                     bool Movable(int p) { return !isLoop[p] && !ringed[p] && !half[p] && outs[p].Count == 1 && preds[p].Count > 0 && preds[p].All(q => col[q] == col[p] && row[q] < row[p]) && free[col[p]] == row[p] + 2; }
-                    var join = preds[u].Count > 1 && !early[u];
+                    var join = preds[u].Count > 1 && !early[u] && !late[u];
                     if (join) {
                         var jl = preds[u].Min(p => col[p]); var jh = preds[u].Max(p => col[p]);
                         int JoinRow(int k) { var q = preds[u].Max(p => Abs(col[p] - k) == 1 ? row[p] : row[p] + 2); return q + (q & 1); }
@@ -951,15 +975,15 @@ namespace ServiceStudioBridge.Layout
                     // Targets this node can place now, and targets still waiting for another branch.
                     var ready = outs[u].Where(v => !placed[v] && !inBlock[v] && !back.Contains(u * N + v) && preds[v].All(p => p == u || placed[p] || inBlock[p])).ToList();
                     var waiting = outs[u].Where(v => !placed[v] && !inBlock[v] && !back.Contains(u * N + v) && !ready.Contains(v)).ToList();
-                    // A check that raises an exception later checks also raise: an If
-                    // whose branches are a Raise Exception still waiting for other nodes
-                    // and one node that leads straight down to all of them (each node on
-                    // the way has nothing else leading into it, isn't part of a loop, and
-                    // leads on to one node besides the exception), when the flow goes on
-                    // past them (to another end). The exception is placed now, as a side
-                    // branch, so the checks go on down this column, the exception beside
-                    // the first, and the later checks' connectors run back up to it,
-                    // rather than the flow stepping right around it at every check.
+                    // A check that ends where later checks also end: an If whose
+                    // branches are an end (End, Raise Exception) still waiting for other
+                    // nodes and one node that leads straight down to all of them (each
+                    // node on the way has nothing else leading into it, isn't part of a
+                    // loop, and leads on to one node besides the end), when the flow goes
+                    // on past them (its longest path reaches another end). The end is
+                    // placed now, as a side branch, so the checks go on down this column,
+                    // the end beside the first, and the later checks' connectors run back
+                    // up to it, rather than the flow stepping right around it.
                     bool Straight(int v, int w) {
                         var need = preds[w].Where(p => p != u).ToList();
                         for (int x = v, steps = 0; steps < N; steps++) {
@@ -975,7 +999,7 @@ namespace ServiceStudioBridge.Layout
                     if (!isSwitch[u] && !isLoop[u] && block.Length == 0 && outs[u].Count == 2 && ready.Count == 1 && waiting.Count == 1) {
                         var w = waiting[0];
                         var reached = new bool[N]; Collect(ready[0], reached);
-                        if (isRaise[w] && outs[w].Count == 0 && Straight(ready[0], w) && order.Any(e => reached[e] && e != w && outs[e].Count == 0)) {
+                        if (outs[w].Count == 0 && Straight(ready[0], w) && MainEnd(ready[0]) >= 0 && MainEnd(ready[0]) != w) {
                             early[w] = true; waiting.Clear();
                             ready = outs[u].Where(v => !placed[v] && !back.Contains(u * N + v)).ToList();
                         }
@@ -984,7 +1008,35 @@ namespace ServiceStudioBridge.Layout
                     // another branch and that join will stay in this column. A join that a
                     // node already placed further left also leads to goes in that column
                     // instead, so it doesn't stop the flow going down here.
-                    var detour = waiting.Any(w => !preds[w].Any(p => placed[p] && col[p] < c) && ready.Any(v => Reaches(v, w, new bool[N])));
+                    // An end (End, Raise Exception) is never such a join when this is the
+                    // first node placed that leads to it, no Switch leads to it, the branch
+                    // that leads to it goes on to another end, and its main flow passes
+                    // every other node leading to the end with nothing beside it on the
+                    // way: each node has nothing else leading into it, isn't a Switch, and
+                    // leads, besides the next one and the end, only into its own loop (a
+                    // For Each's body) or a plain chain that ends separately. The end
+                    // waits while the flow goes on down this column, and goes beside the
+                    // last node leading to it (never below it, even when the other branch
+                    // there is an end too).
+                    bool Exit(int w) {
+                        if (outs[w].Count != 0 || preds[w].Any(p => isSwitch[p] || p != u && placed[p])) return false;
+                        var branches = ready.Where(v => Reaches(v, w, new bool[N])).ToList();
+                        if (branches.Count != 1) return false;
+                        var path = MainPath(branches[0]);
+                        if (path.Count == 0 || path[path.Count - 1] == w) return false;
+                        var need = preds[w].Where(p => p != u && !placed[p]).ToList();
+                        for (var i = 0; i < path.Count && need.Count > 0; i++) {
+                            var x = path[i];
+                            if (placed[x] || isSwitch[x] || preds[x].Count(p => !back.Contains(p * N + x)) != 1 || order.Any(o => back.Contains(o * N + x) && !isLoop[x])) return false;
+                            need.Remove(x);
+                            if (need.Count == 0) return true;
+                            var nx = i + 1 < path.Count ? path[i + 1] : -1;
+                            foreach (var y in outs[x]) if (y != w && y != nx && !(isLoop[x] && y == body[x]) && Chain(x, y).Length == 0) return false;
+                        }
+                        return false;
+                    }
+                    var detour = false;
+                    foreach (var w in waiting) if (!preds[w].Any(p => placed[p] && col[p] < c) && ready.Any(v => Reaches(v, w, new bool[N]))) { if (Exit(w)) late[w] = true; else detour = true; }
                     // The spine continues straight down; every other ready target is a side
                     // branch. After a For Each, or a loop this node is the pivot of, the
                     // node after the loop continues down. Otherwise, of the ready targets
@@ -1030,7 +1082,7 @@ namespace ServiceStudioBridge.Layout
                         var pool = outs[u].Count < 2 || outs[u].All(v => isRaise[v]) ? ready : ready.Where(v => !isRaise[v]).ToList();
                         var rejoining = pool.Count > 1 ? pool.Where(v => Rejoin(u, v).Length > 0).ToList() : pool.Take(0).ToList();
                         spine = rejoining.Count > 0 ? rejoining.OrderBy(v => Rejoin(u, v).Length).ThenBy(v => -outs[u].IndexOf(v)).First()
-                            : pool.OrderBy(v => outs[v].Count == 0 ? 0 : 1).ThenBy(v => Own(u, v)).ThenBy(v => outs[u].IndexOf(v)).DefaultIfEmpty(-1).Last();
+                            : pool.OrderBy(v => late[v] ? 0 : outs[v].Count == 0 ? 1 : 2).ThenBy(v => Own(u, v)).ThenBy(v => outs[u].IndexOf(v)).DefaultIfEmpty(-1).Last();
                     }
                     var sides = ready.Where(v => v != spine).ToList();
                     // Row: below whatever is already in this column and, when this node
@@ -1104,7 +1156,7 @@ namespace ServiceStudioBridge.Layout
                         for (var tries = 0; tries < 4 * N + 4; tries++) {
                             if ((at >= High() || Lean(at)) && block.All(b => at + b[2] >= 0 && at + b[2] >= free[c + b[1]])
                                 && !drawn.Any(s => (level ? Through(s[0], s[1], s[2], s[3], c, at) : Near(s[0], s[1], s[2], s[3], c, at)) || block.Any(b => Near(s[0], s[1], s[2], s[3], c + b[1], at + b[2])))
-                                && (tries >= OWN_PUSH || !ends.Any(w => order.Any(o => placed[o] && o != w && (join || level || early[w] ? Through(col[w], row[w], c, at, col[o], row[o]) : tries < 3 ? Near(col[w], row[w], c, at, col[o], row[o]) : Through(col[w], row[w], c, at, col[o], row[o])))))
+                                && (tries >= OWN_PUSH || !ends.Any(w => order.Any(o => placed[o] && o != w && (join || level || late[u] || early[w] ? Through(col[w], row[w], c, at, col[o], row[o]) : tries < 3 ? Near(col[w], row[w], c, at, col[o], row[o]) : Through(col[w], row[w], c, at, col[o], row[o])))))
                                 && !links.Any(e => order.Any(o => placed[o] && Through(c + dxOf[e[0]], at + dyOf[e[0]], c + dxOf[e[1]], at + dyOf[e[1]], col[o], row[o])))) break;
                             at += 2;
                         }

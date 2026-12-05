@@ -466,7 +466,7 @@ Windows, and the .NET 10 SDK. Its folder (the bridge's folder below) is
 `~/Library/Application Support/ServiceStudioBridge` on macOS and
 `%LOCALAPPDATA%\ServiceStudioBridge` on Windows.
 
-**Current version: 0.26.2.** An installed bridge reports its version in `status` (`Bridge`) and
+**Current version: 0.27.0.** An installed bridge reports its version in `status` (`Bridge`) and
 in `bin/VERSION` in the bridge's folder. An install without that file is older than 0.2.0.
 
 Installing the skill doesn't install the bridge: the skill installer copies only this folder.

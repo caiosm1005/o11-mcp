@@ -95,22 +95,49 @@ So that a result can be explained, not reproduced by hand:
   is a For Each, and the last is an `End` or `Raise Exception` — and the
   cells to the right are free: `If → Assign → End` reads left to right.
   A branch with an If, a join or a loop in it goes down as before.
-- **Checks that raise one exception.** When several Ifs in a row lead to
-  the same `Raise Exception`, it goes **beside the first** of them, to the
-  right on its row, and the checks go on **straight down** the column;
-  the later checks' connectors run back up to it. So
-  `If A → (True: Aggregate → If B → (True: End; False: Raise); False: Raise)`
-  is one column, `Start` to `End`, with the `Raise Exception` right of `If A`
-  and a diagonal up to it from `If B`. Without this, the `Raise Exception`
-  is a join that `If A`'s other branch is a detour to, so that branch
-  steps one column right at every check. It holds when the first If's
-  other branch leads **straight down to every later check**: each node on
-  the way has nothing else leading into it, isn't part of a loop, and
-  leads on to one node besides the exception. And the flow must go on
-  past them, to another end. An If whose two branches both end at the
-  exception, one through an Assign, keeps the exception below as a join.
-  A check several rows below the first draws a steep connector that runs
-  close beside the nodes above it, never through one.
+- **The main flow keeps its column.** An end (`End`, `Raise Exception`)
+  that several branches lead to never pulls the flow aside while the flow
+  goes on past it: where the flow goes on is the end its **longest path**
+  reaches (on a tie, an `End` before a `Raise Exception`). Such an end is
+  an early exit, placed beside one of the checks that lead to it — the
+  first or the last, below — while the checks go on **straight down** the
+  column. An end where the flow does end (its longest path reaches it) is
+  a join below, as before.
+  - **Beside the first.** When several Ifs in a row lead to the same early
+    exit, it goes beside the first of them, to the right on its row, and
+    the later checks' connectors run back up to it. So
+    `If A → (True: Aggregate → If B → (True: … → End; False: End 2); False: End 2)`
+    is one column, `Start` to `End`, with `End 2` right of `If A` and a
+    diagonal up to it from `If B`; the same with a `Raise Exception`. It
+    holds when the first If's other branch leads **straight down to every
+    later check**: each node on the way has nothing else leading into it,
+    isn't part of a loop, and leads on to one node besides the exit. An
+    If whose two branches both end at the exception, one through an
+    Assign, keeps the exception below as a join: the flow ends there. A
+    check several rows below the first draws a steep connector that runs
+    close beside the nodes above it, never through one.
+  - **Beside the last.** Otherwise the exit waits for the last check
+    and goes beside that one, to the right on its row, the earlier
+    checks' connectors running down to it past the nodes between them;
+    only a connector exactly through a node pushes it down. When the last
+    check's other branch is an end too, that one goes below and the exit
+    still goes beside. It holds when the first check is the first node
+    leading to the exit, no Switch leads to it, and the main flow from it
+    passes every later check with **nothing beside it** on the way: each
+    node has nothing else leading into it, isn't a Switch, and leads,
+    besides the next node and the exit, only into its own loop (a For
+    Each's body, its ring to the right) or a plain chain that ends
+    separately. So
+    `If A → (True: Aggregate → For Each … → For Each … → If B → (True: … → End; False: End 2); False: End 2)`
+    keeps `If A`, both For Each loops and `If B` in one column, with
+    `End 2` right of `If B` and a long connector down to it from `If A`,
+    crossing the loops' connectors. Before, `End 2` stayed below `If A`
+    as a join and the whole flow stepped a column right to go round it.
+    An exit a branch elsewhere also leads to, or with a join or a branch
+    that goes on between the checks, stays a join as before: a connector
+    from there would run through the nodes between.
+  The main flow of a branch is its longest path to an end, going on past
+  a For Each by its next node, not its body.
 - **Switches.** A Switch **fans its branches out side by side** on the row
   below it, one column each from the Switch's own column rightwards. A
   branch that takes more than one column (an If with a side branch, a
@@ -766,6 +793,17 @@ came out the same and in the same order, and a second run changes nothing.
   on the If became diamonds; with a node between the join and the For Each it is unchanged.
   Every other flow came out unchanged, and second runs moved nothing. Not dry-run against a
   live module.
+- **The main flow keeps its column** (2026-12-05, against 0.26.2): a new count of main-flow
+  nodes off the column the flow starts in fell from 31,134 to 31,090 on 10,700 random flows and
+  from 33,593 to 33,534 on 8,332 with shared exceptions; 54 and 85 flows changed. Connectors
+  through a node went from 559 to 562 and from 12,024 to 12,017; crossings rose by 22 and 152,
+  height by about a row in each changed flow: the long connector to the exit beside the last
+  check crosses what lies between, as drawn by hand. On 3,600 flows with Switches, 60 changed,
+  connectors through a node stayed at 942 and crossings rose by 14. The first version, without
+  the conditions on the first check, nothing beside the main flow, no Switch and a For Each's
+  body, put 2.5 times as many connectors through nodes. Loops, notes, the exception handler set
+  and the hand-drawn fixtures came out unchanged; second runs moved nothing. Not dry-run
+  against a live module.
 - **A multi-line `/* */` comment keeps its own line breaks and spaces**: moved to another
   indentation, its continuation lines don't move with it.
 - **Long connectors can still pass through nodes.** A connector running
